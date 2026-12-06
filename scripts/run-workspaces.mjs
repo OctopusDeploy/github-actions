@@ -5,29 +5,29 @@
 // This is `npm run <script> --workspaces --if-present`, except that it succeeds
 // when there are no workspaces yet. npm fails with "No workspaces found!" then.
 
-import { spawnSync } from 'node:child_process'
-import { globSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { spawnSync } from 'node:child_process';
+import { globSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 
-const script = process.argv[2]
+const script = process.argv[2];
 if (!script) {
-  console.error('Usage: node scripts/run-workspaces.mjs <script>')
-  process.exit(2)
+  console.error('Usage: node scripts/run-workspaces.mjs <script>');
+  process.exit(2);
 }
 
-const root = join(import.meta.dirname, '..')
+const root = join(import.meta.dirname, '..');
 /** @type {{ workspaces: string[] }} */
-const { workspaces } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'))
-const hasWorkspaces = workspaces.some(pattern => globSync(`${pattern}/package.json`, { cwd: root }).length > 0)
+const { workspaces } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
+const hasWorkspaces = workspaces.some((pattern) => globSync(`${pattern}/package.json`, { cwd: root }).length > 0);
 
 if (!hasWorkspaces) {
-  console.log(`No workspaces found, skipping "${script}".`)
-  process.exit(0)
+  console.log(`No workspaces found, skipping "${script}".`);
+  process.exit(0);
 }
 
 const result = spawnSync('npm', ['run', script, '--workspaces', '--if-present'], {
   cwd: root,
   stdio: 'inherit',
-  shell: process.platform === 'win32'
-})
-process.exit(result.status ?? 1)
+  shell: process.platform === 'win32',
+});
+process.exit(result.status ?? 1);
