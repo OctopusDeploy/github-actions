@@ -40,6 +40,24 @@ const phantomDependencyConfigs = packages.map((name) => ({
   },
 }));
 
+// tsconfig.base.json includes the Vitest globals types for every file, so tsc
+// doesn't catch `describe` or `vi` in code that gets bundled. This does, before
+// it reaches dist/ and fails at runtime.
+/** @type {import('eslint').Linter.Config} */
+const noTestGlobalsInBundledCode = {
+  files: ['packages/**'],
+  ignores: devDependencyFiles,
+  rules: {
+    'no-restricted-globals': [
+      'error',
+      ...Object.keys(globals.vitest).map((name) => ({
+        name,
+        message: 'Vitest globals are only available in tests.',
+      })),
+    ],
+  },
+};
+
 export default defineConfig(
   globalIgnores(['**/dist/', '**/coverage/', 'imported/']),
   eslint.configs.recommended,
@@ -55,5 +73,6 @@ export default defineConfig(
     },
   },
   ...phantomDependencyConfigs,
+  noTestGlobalsInBundledCode,
   prettier,
 );
