@@ -5,6 +5,9 @@
 //   import shared from '../../vitest.shared.ts';
 //
 //   export default mergeConfig(shared, defineConfig({}));
+//
+// mergeConfig concatenates arrays, so a package can add to `include` but not
+// narrow it. Change test selection here, for every package at once.
 
 import { defineConfig } from 'vitest/config';
 
