@@ -14,7 +14,7 @@
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
+import { builtinModules, createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { extname, join, posix } from 'node:path';
 
@@ -25,7 +25,8 @@ const RELEASE_PLEASE_MANIFEST = '.release-please-manifest.json';
 
 // devDependencies the monorepo root replaces: the old build, lint, format and
 // Jest toolchain. Everything else is hoisted, so a devDependency nobody
-// anticipated survives instead of vanishing.
+// anticipated survives instead of vanishing. One the bundled code imports
+// moves to dependencies instead: see checkBundledImports.
 const DROPPED_DEV_DEPENDENCIES = new Set([
   '@eslint/eslintrc',
   '@eslint/js',
@@ -35,7 +36,9 @@ const DROPPED_DEV_DEPENDENCIES = new Set([
   '@types/node',
   '@typescript-eslint/eslint-plugin',
   '@typescript-eslint/parser',
+  '@typescript-eslint/utils',
   '@vercel/ncc',
+  'cross-env',
   'esbuild',
   'eslint',
   'eslint-config-prettier',
@@ -59,8 +62,20 @@ const DROPPED_DEV_DEPENDENCIES = new Set([
   'typescript-eslint',
 ]);
 
-// Jest settings that have a Vitest setting of the same name and meaning.
-const CARRIED_JEST_SETTINGS = ['testTimeout', 'clearMocks', 'resetMocks', 'restoreMocks'];
+// Jest settings and the Vitest setting that does the same. Vitest calls
+// resetMocks mockReset, and ignores a resetMocks key without a word.
+/** @type {Record<string, string>} */
+const CARRIED_JEST_SETTINGS = {
+  testTimeout: 'testTimeout',
+  clearMocks: 'clearMocks',
+  resetMocks: 'mockReset',
+  restoreMocks: 'restoreMocks',
+};
+
+// What a reset mock does differs: Jest's returns undefined, Vitest's goes back
+// to the implementation it was created with.
+const RESET_DIFFERENCE =
+  "Vitest resets a mock to the implementation it was created with, where Jest's returns `undefined`. Check no test relies on that.";
 
 // Jest settings the monorepo replaces: ts-jest and its ESM plumbing, which
 // Vitest doesn't need, reporters, coverage, and test selection, which
@@ -116,8 +131,18 @@ const JEST_TYPES = {
   SpyInstance: 'MockInstance',
 };
 
+// @types/jest's jest.Mock<R, A>, jest.SpyInstance<R, A> and jest.fn<R, A>()
+// take a return type and an argument list. Vitest's take one function type, so
+// with type arguments they're left, and reported.
+const TYPE_ARGUMENTS_DIFFER = new Set(['Mock', 'SpyInstance']);
+
 const CODE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.mjs', '.cjs']);
 const RESOLVE_SUFFIXES = ['', '.ts', '.tsx', '.js', '.mts', '.cts', '.json', '/index.ts', '/index.js'];
+
+// An import of a package, not a relative or absolute path.
+const BARE_IMPORT = /(\bfrom\s+|\bimport\s*\(\s*|\bimport\s+|\brequire\s*\(\s*)(['"])([^'"./][^'"]*)\2/g;
+// `import type` and `export type`, which esbuild drops and ESLint doesn't check.
+const TYPE_ONLY_IMPORT = /\b(?:import|export)\s+type\b[^;'"]*?\bfrom\s*(['"])[^'"]*\1/g;
 
 /**
  * @typedef {{ file: string, line: number, text: string, why: string }} Finding
@@ -132,6 +157,9 @@ const RESOLVE_SUFFIXES = ['', '.ts', '.tsx', '.js', '.mts', '.cts', '.json', '/i
  *   entry: string,
  *   jest: Finding[],
  *   jestSettings: string[],
+ *   jestDifferences: string[],
+ *   runtimeDevDependencies: { dependency: string, version: string, file: string }[],
+ *   undeclaredImports: { dependency: string, file: string }[],
  *   imports: Finding[],
  *   readmeLinks: Finding[],
  *   readmeUses: Finding[],
@@ -146,6 +174,7 @@ const RESOLVE_SUFFIXES = ['', '.ts', '.tsx', '.js', '.mts', '.cts', '.json', '/i
  * @typedef {{
  *   name?: string,
  *   version?: string,
+ *   license?: string,
  *   scripts?: Record<string, string>,
  *   dependencies?: Record<string, string>,
  *   devDependencies?: Record<string, string>,
@@ -252,6 +281,9 @@ function apply(name, movesFile, deletesFile, notesFile) {
     entry: '',
     jest: [],
     jestSettings: [],
+    jestDifferences: [],
+    runtimeDevDependencies: [],
+    undeclaredImports: [],
     imports: [],
     readmeLinks: [],
     readmeUses: [],
@@ -298,6 +330,7 @@ function apply(name, movesFile, deletesFile, notesFile) {
   }
 
   notes.entry = buildEntry(oldManifest, moves);
+  checkBundledImports(oldManifest, targetDir, codeFiles, notes);
 
   const jestConfig = readJestConfig(sourceDir, oldManifest, notes);
   generatePackageFiles(name, targetDir, oldManifest, jestConfig, moves, notes);
@@ -367,6 +400,12 @@ function rewriteRelativeImports(source, from, to, moves, deletes, notes) {
 function rewriteJest(source, path, notes) {
   let result = source;
 
+  // These keep working, but a reset mock behaves differently afterwards.
+  source.split('\n').forEach((text, index) => {
+    const reset = text.match(/\bjest\.resetAllMocks\b|\.mockReset\b/);
+    if (reset) notes.jestDifferences.push(`\`${path}:${index + 1}\`: \`${reset[0]}\`. ${RESET_DIFFERENCE}`);
+  });
+
   // import { jest, describe } from '@jest/globals' -> import { vi, describe } from 'vitest'
   result = result.replace(
     /import\s*\{([^}]*)\}\s*from\s*(['"])@jest\/globals\2/g,
@@ -377,8 +416,9 @@ function rewriteJest(source, path, notes) {
   // An argument with parentheses in it is left, and reported.
   result = result.replace(/\bjest\.setTimeout\(([^()]*)\)/g, 'vi.setConfig({ testTimeout: $1 })');
 
+  // Type arguments differ, as for jest.Mock below, so a call with them stays.
   for (const call of SAME_NAME_JEST_CALLS) {
-    result = result.replace(new RegExp(`\\bjest\\.${call}\\b`, 'g'), `vi.${call}`);
+    result = result.replace(new RegExp(`\\bjest\\.${call}\\b(?!\\s*<)`, 'g'), `vi.${call}`);
   }
 
   // jest.mock('x') with no factory automocks the module, like vi.mock('x'). A
@@ -389,11 +429,11 @@ function rewriteJest(source, path, notes) {
 
   /** @type {Set<string>} */
   const types = new Set();
-  result = result.replace(/\bjest\.(\w+)\b/g, (match, name) => {
+  result = result.replace(/\bjest\.(\w+)\b(\s*<)?/g, (match, name, typeArguments = '') => {
     const vitestName = JEST_TYPES[name];
-    if (vitestName === undefined) return match;
+    if (vitestName === undefined || (typeArguments && TYPE_ARGUMENTS_DIFFER.has(name))) return match;
     types.add(vitestName);
-    return vitestName;
+    return vitestName + typeArguments;
   });
   if (types.size > 0) {
     result = `import type { ${[...types].sort().join(', ')} } from 'vitest';\n${result}`;
@@ -402,8 +442,13 @@ function rewriteJest(source, path, notes) {
   if (result !== source) console.log(`  vitest  ${path}`);
 
   result.split('\n').forEach((text, index) => {
-    const call = text.match(/\bjest\.\w+/);
-    if (call) notes.jest.push({ file: path, line: index + 1, text: text.trim(), why: `\`${call[0]}\`` });
+    const call = text.match(/\bjest\.(\w+)(\s*<)?/);
+    if (call) {
+      const why = call[2]
+        ? `\`jest.${call[1]}<…>\`, whose Vitest equivalent takes one function type, such as \`Mock<(id: string) => number>\``
+        : `\`jest.${call[1]}\``;
+      notes.jest.push({ file: path, line: index + 1, text: text.trim(), why });
+    }
     const module = text.match(/(?:from|import|require\()\s*['"](jest-[\w-]+|@jest\/[\w-]+)['"]/);
     if (module) notes.jest.push({ file: path, line: index + 1, text: text.trim(), why: `\`${module[1]}\`` });
   });
@@ -429,6 +474,43 @@ function buildEntry(manifest, moves) {
 }
 
 /**
+ * Checks the packages the bundled code imports against the old dependencies.
+ * The old repositories bundled everything into dist/, so a runtime import
+ * could be a devDependency, or not declared at all and installed only because
+ * another dependency needs it. Here ESLint only lets bundled code import the
+ * package's own dependencies. A devDependency moves to dependencies, at the
+ * same version. An undeclared one is reported, since its version isn't known.
+ * @param {PackageJson} manifest
+ * @param {string} targetDir
+ * @param {[string, string][]} codeFiles
+ * @param {Notes} notes
+ */
+function checkBundledImports(manifest, targetDir, codeFiles, notes) {
+  const devDependencies = manifest.devDependencies ?? {};
+  const dependencies = manifest.dependencies ?? {};
+  /** @type {Map<string, string>} */
+  const found = new Map();
+  for (const [, to] of codeFiles) {
+    // The same split as eslint.config.mjs's devDependencyFiles.
+    if (to.split('/').includes('__tests__') || to.endsWith('.test.ts')) continue;
+    const source = readFileSync(`${targetDir}/${to}`, 'utf8').replace(TYPE_ONLY_IMPORT, '');
+    for (const match of source.matchAll(BARE_IMPORT)) {
+      const parts = match[3].split('/');
+      const dependency = match[3].startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
+      if (dependency.startsWith('node:') || builtinModules.includes(dependency)) continue;
+      if (!Object.hasOwn(dependencies, dependency) && !found.has(dependency)) found.set(dependency, to);
+    }
+  }
+  for (const [dependency, file] of [...found].sort(([a], [b]) => a.localeCompare(b))) {
+    if (Object.hasOwn(devDependencies, dependency)) {
+      notes.runtimeDevDependencies.push({ dependency, version: devDependencies[dependency], file });
+    } else {
+      notes.undeclaredImports.push({ dependency, file });
+    }
+  }
+}
+
+/**
  * Reads the old Jest config, from package.json or jest.config.js, flattening a
  * single project.
  * @param {string} sourceDir
@@ -451,11 +533,12 @@ function readJestConfig(sourceDir, manifest, notes) {
     }
   }
   const projects = config.projects;
-  if (Array.isArray(projects) && projects.length === 1) {
+  // A project can also be a path to another config, which is reported instead.
+  if (Array.isArray(projects) && projects.length === 1 && typeof projects[0] === 'object' && projects[0] !== null) {
     config = { ...Object.fromEntries(Object.entries(config).filter(([key]) => key !== 'projects')), ...projects[0] };
   }
   for (const [key, value] of Object.entries(config)) {
-    if (CARRIED_JEST_SETTINGS.includes(key) || REPLACED_JEST_SETTINGS.has(key)) continue;
+    if (Object.hasOwn(CARRIED_JEST_SETTINGS, key) || REPLACED_JEST_SETTINGS.has(key)) continue;
     if (key === 'setupFiles' || key === 'setupFilesAfterEnv') continue;
     if (key === 'moduleNameMapper' && JSON.stringify(value) === ESM_ONLY_MODULE_NAME_MAPPER) continue;
     notes.jestSettings.push(`\`${key}\`: \`${JSON.stringify(value)}\``);
@@ -484,15 +567,25 @@ function generatePackageFiles(name, targetDir, oldManifest, jestConfig, moves, n
   };
   if (notes.hasIntegrationTests) scripts['test:integration'] = 'vitest run src/__tests__/integration';
 
+  // Versions unchanged, so the Action ships what it shipped. The devDependencies
+  // the bundled code imports join them.
+  const moved = notes.runtimeDevDependencies;
+  const dependencies =
+    moved.length === 0
+      ? (oldManifest.dependencies ?? {})
+      : sortKeys({
+          ...oldManifest.dependencies,
+          ...Object.fromEntries(moved.map(({ dependency, version }) => [dependency, version])),
+        });
+
   const manifest = {
     name,
     version: oldManifest.version,
-    license: 'Apache-2.0',
+    license: oldManifest.license ?? 'Apache-2.0',
     type: 'commonjs',
     ...(notes.server ? { octopusTest: { server: true } } : {}),
     scripts,
-    // Unchanged, so the Action ships what it shipped.
-    dependencies: oldManifest.dependencies ?? {},
+    dependencies,
   };
   writeJson(`${targetDir}/package.json`, manifest);
 
@@ -509,7 +602,7 @@ function generatePackageFiles(name, targetDir, oldManifest, jestConfig, moves, n
   /** @type {string[]} */
   const vitestSetupFiles = [];
   for (const file of setupFiles) {
-    const local = file.replace(/^<rootDir>\//, '');
+    const local = posix.normalize(file.replace(/^<rootDir>\//, ''));
     const moved = moves.get(local);
     if (moved) vitestSetupFiles.push(moved);
     else notes.jestSettings.push(`setup file \`${file}\``);
@@ -517,8 +610,11 @@ function generatePackageFiles(name, targetDir, oldManifest, jestConfig, moves, n
   if (vitestSetupFiles.length > 0) {
     testSettings.push(`setupFiles: [${vitestSetupFiles.map((file) => `'${file}'`).join(', ')}],`);
   }
-  for (const key of CARRIED_JEST_SETTINGS) {
-    if (jestConfig[key] !== undefined) testSettings.push(`${key}: ${JSON.stringify(jestConfig[key])},`);
+  for (const [jestKey, vitestKey] of Object.entries(CARRIED_JEST_SETTINGS)) {
+    if (jestConfig[jestKey] !== undefined) testSettings.push(`${vitestKey}: ${JSON.stringify(jestConfig[jestKey])},`);
+  }
+  if (jestConfig.resetMocks === true) {
+    notes.jestDifferences.push(`Jest's \`resetMocks\` is \`mockReset\` in \`vitest.config.mts\`. ${RESET_DIFFERENCE}`);
   }
 
   const vitestConfig =
@@ -548,23 +644,30 @@ ${testSettings.map((setting) => `      ${setting}`).join('\n')}
       Object.entries(manifest.dependencies)
         .map(([dependency, version]) => `${dependency}@${version}`)
         .join(', ') || 'none'
-    } (unchanged)`,
+    } (versions unchanged)`,
   );
+  if (moved.length > 0) {
+    console.log(
+      `  from devDeps      ${moved.map(({ dependency }) => dependency).join(', ')}: the bundled code imports them`,
+    );
+  }
   console.log(`  build entry       ${notes.entry}`);
   console.log(`  vitest.config.mts ${testSettings.length === 0 ? 'shared config only' : testSettings.join(' ')}`);
 }
 
 /**
  * Hoists the old devDependencies to the root, except the toolchain the root
- * replaces. Where the root already has one, the root's version wins.
+ * replaces and the ones that moved to dependencies. Where the root already has
+ * one, the root's version wins.
  * @param {PackageJson} oldManifest
  * @param {Notes} notes
  */
 function hoistDevDependencies(oldManifest, notes) {
   /** @type {PackageJson & { devDependencies: Record<string, string> }} */
   const root = readJson('package.json');
+  const runtime = new Set(notes.runtimeDevDependencies.map(({ dependency }) => dependency));
   for (const [dependency, version] of Object.entries(oldManifest.devDependencies ?? {})) {
-    if (DROPPED_DEV_DEPENDENCIES.has(dependency)) continue;
+    if (DROPPED_DEV_DEPENDENCIES.has(dependency) || runtime.has(dependency)) continue;
     const pinned = root.devDependencies[dependency];
     if (pinned !== undefined) {
       if (pinned !== version) notes.rootWins.push(`\`${dependency}\`: root has ${pinned}, the package had ${version}`);
@@ -707,9 +810,10 @@ function todo(name, notesFile, todoFile, buildLog) {
     if (items.length > 0) sections.push(`## ${heading}\n\n${items.map((item) => `- [ ] ${item}`).join('\n')}\n`);
   };
 
-  section('Jest calls with no mechanical Vitest equivalent', [
+  section('Jest calls and settings to finish by hand', [
     ...notes.jest.map((finding) => `${at(finding)}: ${finding.why}, in \`${finding.text}\``),
     ...notes.jestSettings.map((setting) => `Jest setting ${setting} isn't carried over to \`vitest.config.mts\`.`),
+    ...notes.jestDifferences,
   ]);
 
   section('Imports', [...notes.imports.map((finding) => `${at(finding)}: \`'${finding.text}'\` ${finding.why}.`)]);
@@ -788,6 +892,14 @@ function todo(name, notesFile, todoFile, buildLog) {
       : [
           `The old \`package.json\` had \`overrides\`: \`${notes.overrides}\`. npm only reads them from the root \`package.json\`, so decide whether the root needs them.`,
         ]),
+    ...notes.runtimeDevDependencies.map(
+      ({ dependency, version, file }) =>
+        `\`${dependency}\` was a devDependency, but \`${file}\` imports it, so it's in \`dependencies\` now, at the same version (${version}). Check it belongs there.`,
+    ),
+    ...notes.undeclaredImports.map(
+      ({ dependency, file }) =>
+        `\`${file}\` imports \`${dependency}\`, which the old \`package.json\` didn't declare: it was installed only because another dependency needs it. Add it to \`dependencies\`, at the version the old \`dist/\` bundled, or ESLint fails.`,
+    ),
     ...notes.rootWins.map((entry) => `${entry}. Check the package works with the root's version.`),
     'Remove what Knip found that step 3 left behind, if anything.',
   ]);

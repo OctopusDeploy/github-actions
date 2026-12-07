@@ -66,6 +66,13 @@ require_command() {
   command -v "$1" >/dev/null 2>&1 || die "$1 is required but not installed. $2"
 }
 
+# The files under a path in HEAD, which is what both a real run and a dry run
+# convert. Files, not directories: an ignored leftover such as node_modules
+# mustn't count.
+head_files() {
+  git -c core.quotePath=false ls-tree -r --name-only HEAD -- "$1"
+}
+
 # ---------------------------------------------------------------- rules -----
 
 # Deleted: the monorepo supplies these at the root, or they belong to the
@@ -159,10 +166,16 @@ classify() {
 root=""
 workdir=""
 dry_tree=""
+# Set once a real run starts changing the checkout, and cleared once it commits.
+undo_target=""
 
 on_exit() {
   local status=$?
   trap '' INT TERM HUP
+  if [ "$status" -ne 0 ] && [ -n "$undo_target" ]; then
+    warn "Nothing is committed. To undo the conversion, run:
+    git reset --hard && git clean -fd -- $undo_target"
+  fi
   if [ -n "$dry_tree" ]; then
     git -C "$root" worktree remove --force "$dry_tree" >/dev/null 2>&1 || true
     git -C "$root" worktree prune >/dev/null 2>&1 || true
@@ -226,6 +239,7 @@ main() {
 
   if $dry_run; then
     warn "Dry run: the conversion happens in a throwaway worktree. Nothing here changes."
+    [ -z "$(git status --porcelain)" ] || warn "The working tree has changes. The dry run converts HEAD, without them."
   else
     [ -z "$(git status --porcelain)" ] || die "The working tree has changes. Commit or stash them first."
     local branch
@@ -236,10 +250,8 @@ main() {
     info "Branch:         $branch"
   fi
 
-  # Tracked files, not directories: an ignored leftover such as node_modules
-  # mustn't count.
-  [ -n "$(git ls-files -- "$source_dir")" ] || die "$source_dir has no tracked files. Import it with import-package.sh, and merge the import, first."
-  [ -z "$(git ls-files -- "$target_dir")" ] || die "$target_dir already exists. $package has already been converted."
+  [ -n "$(head_files "$source_dir")" ] || die "$source_dir has no committed files. Import it with import-package.sh, and merge the import, first."
+  [ -z "$(head_files "$target_dir")" ] || die "$target_dir already exists. $package has already been converted."
   if [ ! -f "$RELEASE_PLEASE_CONFIG" ] || [ ! -f "$RELEASE_PLEASE_MANIFEST" ]; then
     $dry_run || die "$RELEASE_PLEASE_CONFIG or $RELEASE_PLEASE_MANIFEST doesn't exist, so the package can't be registered with Release Please. Add the Release Please config first."
     warn "$RELEASE_PLEASE_CONFIG or $RELEASE_PLEASE_MANIFEST doesn't exist. A real run stops here. The dry run carries on, and leaves registering the package in the TODO file."
@@ -270,9 +282,9 @@ main() {
         ;;
       *) unknown="$unknown$relative"$'\n' ;;
     esac
-  done < <(git ls-files -- "$source_dir")
+  done < <(head_files "$source_dir")
 
-  step "Classifying $((move_count + delete_count)) tracked files"
+  step "Classifying $((move_count + delete_count)) files"
   [ -z "$unknown" ] || die "No rule covers these files:
 $(printf '%s' "$unknown" | indent)
 This repository differs from the ones the rules came from. Decide what each is, add a rule for it to classify() or DELETE_FILES, and run this again."
@@ -288,6 +300,8 @@ $(printf '%s\n' "$collisions" | indent)"
     dry_tree="$workdir/tree"
     git worktree add --quiet --detach "$dry_tree" HEAD
     cd "$dry_tree"
+  else
+    undo_target="$target_dir"
   fi
 
   # ---------------------------------------------------------------- move ----
@@ -298,7 +312,8 @@ $(printf '%s\n' "$collisions" | indent)"
     mkdir -p "$(dirname "$target_dir/$to")"
     git mv "$source_dir/$from" "$target_dir/$to"
   done <"$moves"
-  sed "s#^#$source_dir/#" "$deletes" | git rm --quiet --pathspec-from-file=-
+  # Literal, so a file name with * or [ in it doesn't match other files.
+  sed "s#^#$source_dir/#" "$deletes" | git --literal-pathspecs rm --quiet --pathspec-from-file=-
   ok "Moved $move_count, deleted $delete_count"
 
   step "Rewriting files"
@@ -311,8 +326,7 @@ $(printf '%s\n' "$collisions" | indent)"
     step "Skipping npm install and the build: dry run"
   else
     step "Installing"
-    npm install --no-audit --no-fund --loglevel=error || die "npm install failed. Nothing is committed. Fix it, or undo the conversion with:
-    git reset --hard && git clean -fd -- $PACKAGES_DIR $IMPORT_DIR"
+    npm install --no-audit --no-fund --loglevel=error || die "npm install failed."
 
     step "Building $target_dir/dist/index.js"
     if npm run build -w "$target_dir" >"$build_log" 2>&1; then
@@ -358,13 +372,16 @@ $(printf '%s\n' "$collisions" | indent)"
 
   step "Committing"
   git add -A
+  # Package names run to 33 characters, so the TODO path gets a line of its own.
   git commit --quiet -F - <<MSG
 feat: convert $package to $target_dir
 
-Moves $source_dir to $target_dir and applies what can be done
-mechanically, with scripts/convert-package.sh. Runtime dependency
-versions are unchanged. What's left is in $target_dir/TODO.md.
+Moves the package from $IMPORT_DIR/ to $PACKAGES_DIR/ and applies what can
+be done mechanically, with scripts/convert-package.sh. Runtime
+dependency versions are unchanged. What's left is in
+$target_dir/TODO.md.
 MSG
+  undo_target=""
   ok "Committed $(git rev-parse --short HEAD). Not pushed."
 
   info ""
