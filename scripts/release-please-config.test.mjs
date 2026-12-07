@@ -53,14 +53,24 @@ describe('release-please-config.json', () => {
         assert.equal(settings.component, name);
       });
 
-      it("updates the README's own uses: lines", () => {
+      it("updates the README's own uses: lines, and no others", () => {
         assert.ok(settings['extra-files']?.includes('README.md'), 'README.md is not in extra-files');
         // Checked again here, before the name goes into a pattern.
         assert.match(name, /^[a-z0-9][a-z0-9-]*$/);
-        const own = new RegExp(`uses:\\s*['"]?OctopusDeploy/${name}@v\\d+(?![\\d.])`);
+        // GitHub ignores case in owner and repository names, so these lines work too.
+        const own = new RegExp(`uses:\\s*['"]?OctopusDeploy/${name}@v\\d+(?![\\d.])`, 'i');
+        // Release Please finds the annotation anywhere on the line, with or without a space after #.
+        const marker = /x-release-please-major/;
         const lines = readFileSync(join(root, path, 'README.md'), 'utf8').split('\n');
-        const unmarked = lines.filter((line) => own.test(line) && !line.includes('# x-release-please-major'));
+
+        const unmarked = lines.filter((line) => own.test(line) && !marker.test(line));
         assert.deepEqual(unmarked, [], 'Each of these needs an inline # x-release-please-major comment');
+
+        // Release Please replaces the first number on the line with the new major,
+        // so anywhere else the annotation breaks the line: @v4.0.8 would become
+        // @v5.0.8, and another Action's @v4 would become this one's major.
+        const misplaced = lines.filter((line) => marker.test(line) && !own.test(line));
+        assert.deepEqual(misplaced, [], `Only uses: OctopusDeploy/${name}@vN lines can have # x-release-please-major`);
       });
 
       it('has a version in the manifest', () => {
