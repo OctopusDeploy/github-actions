@@ -16,7 +16,7 @@ Requires Node.js 24 (`.nvmrc`). Run `npm install` at the root. It installs every
 | `npm run format:check`, `format:fix` | Runs Prettier                                                            |
 | `npm run test`                       | Runs Vitest                                                              |
 
-Each root script runs the same script in every package that defines it (`--workspaces --if-present`). The lint and format scripts also check the files at the root. To run a script in one package, use `npm run <script> -w <package>`.
+`build`, `typecheck` and `test` run the same script in every package that defines it (`--workspaces --if-present`). To run one in a single package, use `npm run <script> -w <package>`. ESLint and Prettier have one config each, so the lint and format scripts run once over the whole repository. To check one package, use `npx eslint packages/<package>` or `npx prettier --check packages/<package>`.
 
 ### Package scripts
 
@@ -28,10 +28,6 @@ Shared config lives at the root: `tsconfig.base.json`, `eslint.config.mjs`, `.pr
   "scripts": {
     "build": "esbuild src/index.ts --bundle --platform=node --target=node24 --format=cjs --outfile=dist/index.js",
     "typecheck": "tsc --noEmit",
-    "lint:check": "eslint .",
-    "lint:fix": "eslint . --fix",
-    "format:check": "prettier --check . --ignore-path ../../.prettierignore --ignore-path ../../.gitignore",
-    "format:fix": "prettier --write . --ignore-path ../../.prettierignore --ignore-path ../../.gitignore",
     "test": "vitest run"
   }
 }
@@ -39,5 +35,4 @@ Shared config lives at the root: `tsconfig.base.json`, `eslint.config.mjs`, `.pr
 
 - `tsconfig.json` extends `../../tsconfig.base.json`.
 - `vitest.config.mts` merges `../../vitest.shared.ts`. It is `.mts` because the package is CommonJS.
-- Prettier only reads ignore files from the current directory, so the format scripts pass the root ones.
 - Code bundled into `dist/` may only import the package's own `dependencies`. ESLint reports an import of a package that is only installed at the root, a phantom dependency. Tests and config files may use the root devDependencies.

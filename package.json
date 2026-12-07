@@ -15,10 +15,10 @@
     "all:fix": "npm run format:fix && npm run lint:fix",
     "build": "node scripts/run-workspaces.mjs build",
     "typecheck": "tsc --noEmit && node scripts/run-workspaces.mjs typecheck",
-    "lint:check": "eslint . --ignore-pattern \"packages/**\" && node scripts/run-workspaces.mjs lint:check",
-    "lint:fix": "eslint . --ignore-pattern \"packages/**\" --fix && node scripts/run-workspaces.mjs lint:fix",
-    "format:check": "prettier --check . \"!packages/**\" && node scripts/run-workspaces.mjs format:check",
-    "format:fix": "prettier --write . \"!packages/**\" && node scripts/run-workspaces.mjs format:fix",
+    "lint:check": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "format:check": "prettier --check .",
+    "format:fix": "prettier --write .",
     "test": "node scripts/run-workspaces.mjs test"
   },
   "devDependencies": {
