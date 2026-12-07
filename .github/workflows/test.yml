@@ -1,0 +1,281 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+  schedule:
+    # Every package, nightly. It has to finish before RepositoryHealthReport
+    # checks for failing scheduled builds at 22:00 UTC.
+    - cron: '0 19 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  static:
+    name: Static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Check formatting
+        run: npm run format:check
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint:check
+
+      - name: Run unit tests
+        run: npm run test
+
+      - name: Build
+        run: npm run build
+
+      # Consumers run the committed dist/index.js, so it must match the source.
+      # git status also catches a dist/ that was never committed.
+      - name: Check dist is up to date
+        run: |
+          changes="$(git status --porcelain -- 'packages/*/dist')"
+          if [ -n "$changes" ]; then
+            echo "$changes"
+            echo "::error::dist/ is out of date. Run npm run build and commit the result."
+            exit 1
+          fi
+
+      # The script that generates the smoke tests and checks they are current
+      # comes with smoke-test.yml. Until then this step does nothing.
+      - name: Check smoke tests are up to date
+        run: npm run --if-present smoke-tests:check
+
+  changes:
+    name: Detect affected packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      local: ${{ steps.affected.outputs.local }}
+      server: ${{ steps.affected.outputs.server }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+        with:
+          # The merge base can be anywhere in the history.
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+
+      # On schedule and workflow_dispatch, every package counts as affected.
+      - name: Detect affected packages
+        id: affected
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          case "$EVENT_NAME" in
+            pull_request) node scripts/affected-packages.mjs --base "origin/$BASE_REF" ;;
+            push) node scripts/affected-packages.mjs --base "$BEFORE" ;;
+            *) node scripts/affected-packages.mjs --all ;;
+          esac
+
+  local-tests:
+    name: Local tests (${{ matrix.package }})
+    needs: changes
+    if: needs.changes.outputs.local != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.changes.outputs.local) }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build -w "packages/$PACKAGE"
+        env:
+          PACKAGE: ${{ matrix.package }}
+
+      - name: Run integration tests
+        run: npm run --if-present test:integration -w "packages/$PACKAGE"
+        env:
+          PACKAGE: ${{ matrix.package }}
+
+  server-tests:
+    name: Server tests (${{ matrix.package }})
+    needs: changes
+    # Fork PRs get no secrets, so they can't start a server. all-checks-passed
+    # fails instead, and a maintainer pushes the branch to this repository.
+    if: >-
+      needs.changes.outputs.server != '[]' &&
+      (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.changes.outputs.server) }}
+    env:
+      PACKAGE: ${{ matrix.package }}
+      OCTOPUS_TEST_URL: http://localhost:8080
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # Started here rather than as service containers, so the SA password and
+      # admin API key can be generated for each run.
+      - name: Start Octopus Server
+        env:
+          OCTOPUS_SERVER_TAG: ${{ vars.OCTOPUS_SERVER_TAG || 'latest' }}
+          OCTOPUS_SERVER_BASE64_LICENSE: ${{ secrets.OCTOPUS_SERVER_BASE64_LICENSE }}
+        run: |
+          # SQL Server requires upper and lower case letters and a digit.
+          sa_password="$(openssl rand -hex 16)Aa1"
+          api_key="API-$(openssl rand -hex 16 | tr '[:lower:]' '[:upper:]')"
+          echo "::add-mask::$sa_password"
+          echo "::add-mask::$api_key"
+          echo "OCTOPUS_TEST_API_KEY=$api_key" >> "$GITHUB_ENV"
+
+          docker network create octopus
+
+          MSSQL_SA_PASSWORD="$sa_password" docker run --detach --name mssql --network octopus \
+            --env ACCEPT_EULA=Y --env MSSQL_PID=Developer --env MSSQL_SA_PASSWORD \
+            mcr.microsoft.com/mssql/server:2022-latest
+
+          echo "Waiting for SQL Server"
+          for _ in $(seq 60); do
+            # Single quotes, so the password is expanded inside the container.
+            # shellcheck disable=SC2016
+            if docker exec mssql bash -c '/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -Q "SELECT 1"' > /dev/null 2>&1; then
+              break
+            fi
+            sleep 5
+          done
+
+          DB_CONNECTION_STRING="Server=mssql;Database=OctopusDeploy;User Id=sa;Password=$sa_password;TrustServerCertificate=true" \
+          ADMIN_API_KEY="$api_key" \
+            docker run --detach --name octopus --network octopus --publish 8080:8080 \
+            --env ACCEPT_EULA=Y --env ENABLE_USAGE=N \
+            --env DB_CONNECTION_STRING --env ADMIN_API_KEY --env OCTOPUS_SERVER_BASE64_LICENSE \
+            "octopusdeploy/octopusdeploy:$OCTOPUS_SERVER_TAG"
+
+          echo "Waiting for Octopus Server"
+          for _ in $(seq 60); do
+            if curl --silent --fail --header "X-Octopus-ApiKey: $api_key" "$OCTOPUS_TEST_URL/api/users/me" > /dev/null; then
+              echo "Octopus Server is up"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Octopus Server didn't start within 5 minutes."
+          docker logs octopus
+          exit 1
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build
+        run: npm run build -w "packages/$PACKAGE"
+
+      # Creates the package's Space and fixtures, and writes their IDs to
+      # $GITHUB_OUTPUT for the integration tests and workflow tests.
+      - name: Set up fixtures
+        id: fixtures
+        run: npm run --if-present setup-fixtures -w "packages/$PACKAGE"
+
+      - name: Run integration tests
+        run: npm run --if-present test:integration -w "packages/$PACKAGE"
+        env:
+          OCTOPUS_TEST_FIXTURES: ${{ toJSON(steps.fixtures.outputs) }}
+
+      - name: Tear down fixtures
+        if: always() && steps.fixtures.outcome != 'skipped'
+        run: npm run --if-present teardown-fixtures -w "packages/$PACKAGE"
+        env:
+          OCTOPUS_TEST_FIXTURES: ${{ toJSON(steps.fixtures.outputs) }}
+
+      - name: Show Octopus Server logs
+        if: failure()
+        run: docker logs octopus || true
+
+  # The only required check, so adding a package never means changing the
+  # branch rules.
+  all-checks-passed:
+    needs: [static, changes, local-tests, server-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check results
+        env:
+          STATIC: ${{ needs.static.result }}
+          CHANGES: ${{ needs.changes.result }}
+          LOCAL_TESTS: ${{ needs.local-tests.result }}
+          SERVER_TESTS: ${{ needs.server-tests.result }}
+          SERVER_PACKAGES: ${{ needs.changes.outputs.server }}
+          IS_FORK: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
+        run: |
+          failed=0
+          require() { # name result allowed...
+            local name="$1" result="$2"
+            shift 2
+            for allowed in "$@"; do
+              if [ "$result" = "$allowed" ]; then
+                echo "$name: $result"
+                return
+              fi
+            done
+            echo "::error::$name: $result"
+            failed=1
+          }
+
+          require static "$STATIC" success
+          require changes "$CHANGES" success
+          # Skipped when no affected package needs them.
+          require local-tests "$LOCAL_TESTS" success skipped
+          require server-tests "$SERVER_TESTS" success skipped
+
+          if [ "$IS_FORK" = true ] && [ "$SERVER_PACKAGES" != '[]' ]; then
+            echo "::error::This fork PR changes packages whose tests need an Octopus Server ($SERVER_PACKAGES), and fork PRs can't run them. A maintainer needs to push the branch to this repository to run them. See MAINTAINING.md."
+            failed=1
+          fi
+
+          exit "$failed"

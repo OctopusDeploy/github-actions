@@ -14,7 +14,7 @@ Requires Node.js 24 (`.nvmrc`). Run `npm install` at the root. It installs every
 | `npm run typecheck`                  | Typechecks with `tsc --noEmit`                                           |
 | `npm run lint:check`, `lint:fix`     | Runs ESLint                                                              |
 | `npm run format:check`, `format:fix` | Runs Prettier                                                            |
-| `npm run test`                       | Runs Vitest                                                              |
+| `npm run test`                       | Runs the root scripts' tests, then Vitest                                |
 
 `build`, `typecheck` and `test` run the same script in every package that defines it (`--workspaces --if-present`). To run one in a single package, use `npm run <script> -w <package>`. ESLint and Prettier have one config each, so the lint and format scripts run once over the whole repository. To check one package, use `npx eslint packages/<package>` or `npx prettier --check packages/<package>`.
 
@@ -36,3 +36,34 @@ Shared config lives at the root: `tsconfig.base.json`, `eslint.config.mjs`, `.pr
 - `tsconfig.json` extends `../../tsconfig.base.json`.
 - `vitest.config.mts` merges `../../vitest.shared.ts`. It is `.mts` because the package is CommonJS.
 - Code bundled into `dist/` may only import the package's own `dependencies`. ESLint reports an import of a package that is only installed at the root, a phantom dependency. Tests and config files may use the root devDependencies.
+
+## CI
+
+`.github/workflows/test.yml` runs on every PR, on push to `main`, nightly at 19:00 UTC and on demand. Its `all-checks-passed` job is the only required check from this workflow, so adding a package never means changing the branch rules.
+
+| Job                 | Does                                                                                                                          |
+| ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `static`            | Format, typecheck, lint, unit tests and build for every package, then fails if `dist/` or the generated smoke tests are stale |
+| `changes`           | Runs `scripts/affected-packages.mjs` to pick the packages to test                                                             |
+| `local-tests`       | One job per affected package whose tests don't need an Octopus Server                                                         |
+| `server-tests`      | One job per affected package whose tests do. Starts SQL Server and Octopus Server containers                                  |
+| `all-checks-passed` | Passes if the others passed or were skipped. Fails if a fork PR changes a package whose tests need a server                   |
+
+A package is affected if anything under `packages/<name>/` changed. Every package is affected if anything outside `packages/` changed (except `.release-please-manifest.json`), if a shared package changed, and on the nightly and manual runs.
+
+A package whose tests need a server declares it in its `package.json`, and can define these scripts for the matrix jobs:
+
+```json
+{
+  "octopusTest": { "server": true },
+  "scripts": {
+    "setup-fixtures": "…",
+    "test:integration": "…",
+    "teardown-fixtures": "…"
+  }
+}
+```
+
+- `setup-fixtures` creates the package's Space and fixtures and writes their IDs to `$GITHUB_OUTPUT`. `test:integration` and `teardown-fixtures` get them as JSON in `OCTOPUS_TEST_FIXTURES`.
+- The server is at `OCTOPUS_TEST_URL`, with the admin API key in `OCTOPUS_TEST_API_KEY`.
+- The server image tag comes from the `OCTOPUS_SERVER_TAG` repository variable, `latest` by default.
