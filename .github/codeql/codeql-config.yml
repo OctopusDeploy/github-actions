@@ -1,0 +1,7 @@
+name: CodeQL config
+
+# Shared by every language in codeql.yml.
+paths-ignore:
+  # Bundled build output. Its source is analysed instead.
+  - '**/dist'
+  - '**/node_modules'
