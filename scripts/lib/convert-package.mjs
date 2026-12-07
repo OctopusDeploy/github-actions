@@ -186,6 +186,12 @@ function readAtHead(path) {
 const sortKeys = (object) => Object.fromEntries(Object.entries(object).sort(([a], [b]) => a.localeCompare(b)));
 
 /**
+ * Escapes a string for use as a literal inside a RegExp.
+ * @param {string} text
+ */
+const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\/-]/g, '\\$&');
+
+/**
  * @param {string} from
  * @param {string} to
  */
@@ -626,8 +632,9 @@ function registerReleasePlease(name, targetDir, notes) {
 function annotateReadme(name, targetDir, moves, deletes, notes) {
   const path = `${targetDir}/README.md`;
   if (!existsSync(path)) return;
-  const own = new RegExp(`uses:\\s*['"]?OctopusDeploy/${name}@v\\d+(?![\\d.])`);
-  const ownAnyVersion = new RegExp(`OctopusDeploy/${name}@`);
+  const escaped = escapeRegExp(name);
+  const own = new RegExp(`uses:\\s*['"]?OctopusDeploy/${escaped}@v\\d+(?![\\d.])`);
+  const ownAnyVersion = new RegExp(`OctopusDeploy/${escaped}@`);
   const lines = readFileSync(path, 'utf8').split('\n');
 
   const annotated = lines.map((line, index) => {
@@ -804,6 +811,11 @@ ${sections.join('\n')}`;
 
 const [command, ...args] = process.argv.slice(2);
 try {
+  // The same rule as convert-package.sh, since the name ends up in paths and
+  // patterns.
+  if (args[0] !== undefined && !/^[a-z0-9][a-z0-9-]*$/.test(args[0])) {
+    throw new Error(`Package name must be lowercase letters, digits and hyphens, got: ${args[0]}`);
+  }
   if (command === 'apply' && args.length === 4) {
     apply(args[0], args[1], args[2], args[3]);
   } else if (command === 'todo' && (args.length === 3 || args.length === 4)) {
