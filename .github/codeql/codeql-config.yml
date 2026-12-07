@@ -5,3 +5,6 @@ paths-ignore:
   # Bundled build output. Its source is analysed instead.
   - '**/dist'
   - '**/node_modules'
+  # Raw imports, which can't be changed in their import PR. Their code is
+  # analysed once it's converted into packages/.
+  - 'imported'

@@ -17,6 +17,10 @@
 # touched. The script stops once the pull request is open. It never merges and
 # never changes repository settings: merge the pull request with merge-import,
 # which keeps the history by using a merge commit.
+#
+# Imports run one at a time, because merge-import changes repository settings.
+# Claim the import lock in the team Slack channel before a real run, and
+# release it once the import is merged.
 
 set -euo pipefail
 
@@ -103,16 +107,19 @@ select_probe() {
   done
 
   if [ -n "$root_commit" ]; then
+    # awk rather than head, here and below: head exits after one line, and with
+    # pipefail the writer's SIGPIPE would fail the pipeline.
     shared=$(comm -12 \
       <(git ls-tree -r --name-only "$root_commit" -- "$package_path" | sort) \
-      <(git ls-tree -r --name-only "$head" -- "$package_path" | sort) | head -1)
+      <(git ls-tree -r --name-only "$head" -- "$package_path" | sort) | awk 'NR == 1')
     if [ -n "$shared" ]; then
       printf '%s\n' "${shared#"$package_path/"}"
       return
     fi
   fi
 
-  git ls-tree -r --name-only "$head" -- "$package_path" | head -1 | sed "s#^$package_path/##"
+  git ls-tree -r --name-only "$head" -- "$package_path" \
+    | awk -v prefix="$package_path/" 'NR == 1 { print substr($0, length(prefix) + 1) }'
 }
 
 # ------------------------------------------------------------- cleanup ------
@@ -236,9 +243,11 @@ Delete them first."
   [ -n "$default_branch" ] || die "$source_repo has no default branch."
   info "Importing:      $default_branch (default branch)"
 
-  local other_branches all_tags release_tags skipped_tags
-  other_branches=$(git ls-remote --heads "$source_url" | sed -E 's#.*refs/heads/##' | grep -vxF "$default_branch" || true)
-  all_tags=$(git ls-remote --tags "$source_url" | sed -E 's#.*refs/tags/##; s#\^\{\}$##' | sort -u)
+  local remote_heads remote_tags other_branches all_tags release_tags skipped_tags
+  remote_heads=$(git ls-remote --heads "$source_url") || die "Can't list $source_repo's branches."
+  remote_tags=$(git ls-remote --tags "$source_url") || die "Can't list $source_repo's tags."
+  other_branches=$(printf '%s\n' "$remote_heads" | sed -E 's#.*refs/heads/##' | grep -vxF "$default_branch" || true)
+  all_tags=$(printf '%s\n' "$remote_tags" | sed -E 's#.*refs/tags/##; s#\^\{\}$##' | sort -u)
   release_tags=$(printf '%s\n' "$all_tags" | grep -E "$RELEASE_TAG_PATTERN" | sort -V || true)
   skipped_tags=$(printf '%s\n' "$all_tags" | grep -vE "$RELEASE_TAG_PATTERN" | sort -V || true)
 
@@ -270,13 +279,18 @@ Delete them first."
   info "HEAD:           $source_sha"
   info "Commits:        $commit_count"
 
-  local tag unreachable_tags=""
+  # expected_tags is what the rewrite must produce: every reachable release tag,
+  # renamed.
+  local tag unreachable_tags="" expected_tags=""
   while IFS= read -r tag; do
     [ -n "$tag" ] || continue
-    if [[ "$tag" =~ $RELEASE_TAG_PATTERN ]]; then
-      git -C "$clone" rev-parse --verify --quiet "refs/tags/$tag" >/dev/null || unreachable_tags="$unreachable_tags $tag"
+    if git -C "$clone" rev-parse --verify --quiet "refs/tags/$tag" >/dev/null; then
+      expected_tags="$expected_tags$package-$tag"$'\n'
+    else
+      unreachable_tags="$unreachable_tags $tag"
     fi
   done <<<"$release_tags"
+  expected_tags=$(printf '%s' "$expected_tags" | sort -V)
   if [ -n "$unreachable_tags" ]; then
     warn "Left behind release tag(s) not reachable from $default_branch:$unreachable_tags"
   fi
@@ -297,8 +311,10 @@ $(printf '%s\n' "$filter_output" | indent)"
 
   local imported_tags
   imported_tags=$(git -C "$clone" tag --list | sort -V)
-  [ -z "$(printf '%s\n' "$imported_tags" | grep -vE "^$package-v[0-9]+\.[0-9]+\.[0-9]+$" || true)" ] \
-    || die "Unexpected tag names after the rewrite:
+  [ "$imported_tags" = "$expected_tags" ] || die "The rewritten tags don't match the source's release tags.
+Expected:
+$(printf '%s\n' "$expected_tags" | indent)
+Got:
 $(printf '%s\n' "$imported_tags" | indent)"
 
   [ "$(git -C "$clone" rev-parse "HEAD:$package_path")" = "$source_tree" ] \
@@ -308,7 +324,8 @@ $(printf '%s\n' "$imported_tags" | indent)"
 
   step "Building $branch from main"
   worktree="$workdir/worktree"
-  git worktree add --quiet -b "$branch" "$worktree" origin/main
+  # --no-track: the branch is pushed to its own upstream, never pulled from main.
+  git worktree add --quiet --no-track -b "$branch" "$worktree" origin/main
   branch_created=true
 
   # The tags go under the script's own refs, not refs/tags, so they never mix
@@ -339,14 +356,17 @@ MSG
   # ------------------------------------------------------------ checks ----
 
   step "Checking the import"
-  local head merged_tree imported_count
+  local head merged_tree added_count imported_count
   head=$(git -C "$worktree" rev-parse HEAD)
 
   merged_tree=$(git rev-parse "$head:$package_path")
   [ "$merged_tree" = "$source_tree" ] || die "Tree hash: $package_path ($merged_tree) doesn't match the source ($source_tree)."
   ok "Tree hash: $package_path matches the source tree ($source_tree)"
 
-  imported_count=$(git rev-list --count "$imported_head")
+  # Counted on the branch that's pushed, not the rewritten clone: the branch must
+  # add exactly the source's commits, plus the merge commit.
+  added_count=$(git rev-list --count "origin/main..$head")
+  imported_count=$((added_count - 1))
   [ "$imported_count" = "$commit_count" ] || die "Commit count: imported $imported_count, source has $commit_count."
   ok "Commit count: $imported_count imported, $commit_count in the source"
 
@@ -356,7 +376,7 @@ MSG
 $(printf '%s\n' "$outside" | indent)"
   ok "Only $package_path changes"
 
-  local roots root_commit="" probe follow follow_count follow_oldest oldest reachback
+  local roots root_commit="" probe follow follow_count follow_oldest oldest oldest_md reachback
   roots=$(git rev-list --max-parents=0 "$imported_head")
   [ "$(printf '%s\n' "$roots" | count_lines)" = "1" ] && root_commit="$roots"
 
@@ -367,6 +387,9 @@ $(printf '%s\n' "$outside" | indent)"
   follow_count=$(printf '%s\n' "$follow" | count_lines)
   follow_oldest=$(printf '%s\n' "$follow" | tail -1)
   oldest=$(git log -1 --format='%h %ad %s' --date=short "$follow_oldest")
+  # The PR table leaves out the subject: a | or ` in it would break the table.
+  # shellcheck disable=SC2016 # The backticks are markdown, for git to print.
+  oldest_md=$(git log -1 --format='`%h` (%ad)' --date=short "$follow_oldest")
 
   if [ -n "$root_commit" ] && git cat-file -e "$root_commit:$package_path/$probe" 2>/dev/null; then
     [ "$follow_oldest" = "$root_commit" ] \
@@ -379,15 +402,16 @@ $(printf '%s\n' "$outside" | indent)"
   fi
   ok "--follow: $package_path/$probe $reachback, $follow_count commits, oldest $oldest"
 
+  # Checks the refs that are pushed against the branch that's pushed.
   local tag_count=0 tag_commit
   while IFS= read -r tag; do
     [ -n "$tag" ] || continue
-    tag_commit=$(git -C "$clone" rev-parse "refs/tags/$tag^{commit}")
-    git merge-base --is-ancestor "$tag_commit" "$imported_head" \
-      || die "Tag $tag points at $tag_commit, which isn't in the imported history."
+    tag_commit=$(git rev-parse "$import_refs/tags/$tag^{commit}")
+    git merge-base --is-ancestor "$tag_commit" "$head" \
+      || die "Tag $tag points at $tag_commit, which isn't in $branch's history."
     tag_count=$((tag_count + 1))
   done <<<"$imported_tags"
-  ok "Tags: $tag_count release tag(s) renamed $package-vX.Y.Z, all in the imported history"
+  ok "Tags: $tag_count release tag(s) renamed $package-vX.Y.Z, every reachable source release tag, all in $branch's history"
   [ -z "$imported_tags" ] || printf '%s\n' "$imported_tags" | tr '\n' ' ' | fold -s -w 76 | indent
   printf '\n'
 
@@ -406,7 +430,7 @@ Imports [\`$source_repo\`](https://github.com/$source_repo) into \`$package_path
 
 History was rewritten with \`git filter-repo --to-subdirectory-filter\`, so every commit's paths sit under \`$package_path\`. Commit SHAs differ from the source repository. Authors, dates and messages don't. No file was edited.
 
-\`$IMPORT_DIR/\` is ignored by npm workspaces, ESLint and Prettier, so the import can't break the build. Formatting and conversion to \`$PACKAGES_DIR/$package\` follow in their own pull requests.
+\`$IMPORT_DIR/\` is ignored by npm workspaces, ESLint, Prettier and CodeQL, so the import can't fail the build. Dependabot may still raise alerts for the imported lockfile until it's converted. Formatting and conversion to \`$PACKAGES_DIR/$package\` follow in their own pull requests.
 
 ### Checks
 
@@ -414,8 +438,8 @@ History was rewritten with \`git filter-repo --to-subdirectory-filter\`, so ever
 | --- | --- |
 | Tree hash | \`$package_path\` is \`$merged_tree\`, the same as the source |
 | Commit count | $imported_count imported, $commit_count in the source |
-| \`--follow\` | \`$package_path/$probe\` $reachback, oldest \`$oldest\` |
-| Tags | $tag_count imported, all in the imported history |
+| \`--follow\` | \`$package_path/$probe\` $reachback, oldest $oldest_md |
+| Tags | $tag_count imported, every release tag reachable from \`$default_branch\`, all in this branch's history |
 MSG
 
   if $dry_run; then
@@ -461,7 +485,7 @@ MSG
   ok "$pr_url"
 
   info ""
-  info "${BOLD}Next:${RESET} merge it with merge-import, not the merge button. Then release the import lock."
+  info "${BOLD}Next:${RESET} merge it with merge-import, not the merge button. Then release the import lock in the team Slack channel."
 }
 
 main "$@"
