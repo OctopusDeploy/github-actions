@@ -39,7 +39,7 @@ Shared config lives at the root: `tsconfig.base.json`, `eslint.config.mjs`, `.pr
 
 ## CI
 
-`.github/workflows/test.yml` runs on every PR, on push to `main`, nightly at 5am Brisbane time (19:00 UTC) and on demand. Its `all-checks-passed` job is the only required check from this workflow, so adding a package never means changing the branch rules.
+`.github/workflows/test.yml` runs on every PR, on push to `main`, nightly at 5am Brisbane time (19:00 UTC) and on demand. Its `all-checks-passed` job, which reports the `All checks passed` check, is the only required check from this workflow, so adding a package never means changing the branch rules. Branch protection requires the check by that name, not by the job ID.
 
 | Job                 | Does                                                                                                                          |
 | ------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
