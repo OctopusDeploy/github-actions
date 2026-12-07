@@ -185,14 +185,21 @@ jobs:
             mcr.microsoft.com/mssql/server:2022-latest
 
           echo "Waiting for SQL Server"
+          sql_ready=false
           for _ in $(seq 60); do
             # Single quotes, so the password is expanded inside the container.
             # shellcheck disable=SC2016
             if docker exec mssql bash -c '/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -Q "SELECT 1"' > /dev/null 2>&1; then
+              sql_ready=true
               break
             fi
             sleep 5
           done
+          if [ "$sql_ready" != true ]; then
+            echo "::error::SQL Server didn't start within 5 minutes."
+            docker logs mssql
+            exit 1
+          fi
 
           DB_CONNECTION_STRING="Server=mssql;Database=OctopusDeploy;User Id=sa;Password=$sa_password;TrustServerCertificate=true" \
           ADMIN_API_KEY="$api_key" \
@@ -277,7 +284,8 @@ jobs:
           require local-tests "$LOCAL_TESTS" success skipped
           require server-tests "$SERVER_TESTS" success skipped
 
-          if [ "$IS_FORK" = true ] && [ "$SERVER_PACKAGES" != '[]' ]; then
+          # SERVER_PACKAGES is empty when changes failed, which is reported above.
+          if [ "$IS_FORK" = true ] && [ -n "$SERVER_PACKAGES" ] && [ "$SERVER_PACKAGES" != '[]' ]; then
             echo "::error::This fork PR changes packages whose tests need an Octopus Server ($SERVER_PACKAGES), and fork PRs can't run them. A maintainer needs to push the branch to this repository to run them. See MAINTAINING.md."
             failed=1
           fi
