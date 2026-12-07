@@ -1,0 +1,438 @@
+#!/usr/bin/env bash
+#
+# Imports an Action's old repository into imported/<package>, with its full
+# history, and opens the import pull request. Step 5 of the per-Action
+# procedure in MAINTAINING.md.
+#
+# History is rewritten with git filter-repo so every commit's paths sit under
+# imported/<package>. That keeps `git log --follow` and `git blame` working back
+# to the first commit. Commit SHAs change. Authors, dates and messages don't.
+#
+# Only release tags (vX.Y.Z) are imported, renamed <package>-vX.Y.Z to match the
+# tags Release Please creates in this repository. Release Please uses them to
+# find where the package's released history ends. Floating tags (vX, vX.Y) stay
+# in the distribution repository.
+#
+# The import is built in a temporary worktree, so your checkout is never
+# touched. The script stops once the pull request is open. It never merges and
+# never changes repository settings: merge the pull request with merge-import,
+# which keeps the history by using a merge commit.
+
+set -euo pipefail
+
+readonly IMPORT_DIR="imported"
+readonly PACKAGES_DIR="packages"
+readonly SOURCE_OWNER="OctopusDeploy"
+readonly RELEASE_TAG_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+$'
+
+usage() {
+  cat <<USAGE
+Usage: scripts/import-package.sh <package> [--source <owner/repo>] [--dry-run]
+
+  <package>              package name, which is also the distribution
+                         repository's name, e.g. await-task-action
+  --source <owner/repo>  repository to import (default: $SOURCE_OWNER/<package>)
+  --dry-run              build the import branch and run every check, but don't
+                         push anything or open a pull request
+
+Imports the source's default branch into $IMPORT_DIR/<package> on a new branch,
+import/<package>, and its vX.Y.Z tags as <package>-vX.Y.Z. Other branches and
+tags are listed and left behind.
+USAGE
+}
+
+# ---------------------------------------------------------------- output ----
+
+if [ -t 1 ]; then
+  readonly BOLD=$'\033[1m' RED=$'\033[31m' YELLOW=$'\033[33m' GREEN=$'\033[32m' RESET=$'\033[0m'
+else
+  readonly BOLD='' RED='' YELLOW='' GREEN='' RESET=''
+fi
+
+info() { printf '%s\n' "$*"; }
+step() { printf '\n%s==>%s %s\n' "$BOLD" "$RESET" "$*"; }
+ok() { printf '%s✓ %s%s\n' "$GREEN" "$*" "$RESET"; }
+warn() { printf '%s!! %s%s\n' "$YELLOW" "$*" "$RESET" >&2; }
+die() {
+  printf '\n%sERROR: %s%s\n' "$RED" "$*" "$RESET" >&2
+  exit 1
+}
+
+# Prints the number of non-empty lines on stdin.
+count_lines() { grep -c . || true; }
+
+indent() { sed 's/^/    /'; }
+
+# ------------------------------------------------------------ preflight -----
+
+require_command() {
+  command -v "$1" >/dev/null 2>&1 || die "$1 is required but not installed. $2"
+}
+
+check_dependencies() {
+  require_command git "Install git."
+  require_command gh "Install the GitHub CLI: https://cli.github.com"
+  git filter-repo --version >/dev/null 2>&1 \
+    || die "git filter-repo is required but not installed. Run 'brew install git-filter-repo' or 'pip install git-filter-repo'."
+}
+
+monorepo_slug() {
+  local url
+  url=$(git remote get-url origin 2>/dev/null) || die "This repository has no 'origin' remote."
+  printf '%s\n' "$url" | sed -E 's#^git@github\.com:#https://github.com/#; s#^https://github\.com/##; s#\.git$##'
+}
+
+# Picks the file that `git log --follow` traces. A file that already exists in
+# the imported root commit lets the check assert that history reaches the
+# root, rather than just reporting how far it got.
+select_probe() {
+  local package_path="$1" head="$2" root_commit="$3" candidate shared
+
+  for candidate in README.md action.yml package.json src/index.ts; do
+    git cat-file -e "$head:$package_path/$candidate" 2>/dev/null || continue
+    if [ -z "$root_commit" ] || git cat-file -e "$root_commit:$package_path/$candidate" 2>/dev/null; then
+      printf '%s\n' "$candidate"
+      return
+    fi
+  done
+
+  if [ -n "$root_commit" ]; then
+    shared=$(comm -12 \
+      <(git ls-tree -r --name-only "$root_commit" -- "$package_path" | sort) \
+      <(git ls-tree -r --name-only "$head" -- "$package_path" | sort) | head -1)
+    if [ -n "$shared" ]; then
+      printf '%s\n' "${shared#"$package_path/"}"
+      return
+    fi
+  fi
+
+  git ls-tree -r --name-only "$head" -- "$package_path" | head -1 | sed "s#^$package_path/##"
+}
+
+# ------------------------------------------------------------- cleanup ------
+
+workdir=""
+worktree=""
+branch=""
+branch_created=false
+branch_pushed=false
+
+cleanup() {
+  local status=$?
+  if [ -n "$worktree" ] && [ -d "$worktree" ]; then
+    git worktree remove --force "$worktree" >/dev/null 2>&1 || true
+  fi
+  # A failed run leaves nothing behind, so it can simply be run again.
+  if [ "$status" -ne 0 ] && $branch_created && ! $branch_pushed; then
+    git branch -D "$branch" >/dev/null 2>&1 || true
+  fi
+  [ -z "$workdir" ] || rm -rf "$workdir"
+}
+
+# ---------------------------------------------------------------- main ------
+
+main() {
+  local package="" source_repo="" dry_run=false
+
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -h | --help)
+        usage
+        exit 0
+        ;;
+      --dry-run) dry_run=true ;;
+      --source)
+        [ $# -ge 2 ] || die "--source needs a value."
+        source_repo="$2"
+        shift
+        ;;
+      -*)
+        usage >&2
+        die "Unknown option: $1"
+        ;;
+      *)
+        [ -z "$package" ] || {
+          usage >&2
+          die "Unexpected argument: $1"
+        }
+        package="$1"
+        ;;
+    esac
+    shift
+  done
+
+  [ -n "$package" ] || {
+    usage >&2
+    exit 1
+  }
+  [[ "$package" =~ ^[a-z0-9][a-z0-9-]*$ ]] || die "Package name must be lowercase letters, digits and hyphens, got: $package"
+  [ -n "$source_repo" ] || source_repo="$SOURCE_OWNER/$package"
+  [[ "$source_repo" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || die "--source must be owner/repo, got: $source_repo"
+
+  local package_path="$IMPORT_DIR/$package"
+  branch="import/$package"
+
+  step "Checking prerequisites"
+  check_dependencies
+  git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "Run this inside the monorepo."
+  cd "$(git rev-parse --show-toplevel)"
+
+  local monorepo
+  monorepo=$(monorepo_slug)
+  info "Monorepo:       $monorepo"
+  info "Source:         $source_repo"
+  info "Target:         $package_path"
+  info "Import branch:  $branch"
+  if $dry_run; then
+    warn "Dry run: nothing will be pushed and no pull request will be opened."
+  fi
+
+  step "Checking the monorepo"
+  git fetch --quiet origin main
+  if git ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
+    die "Branch '$branch' already exists on origin. Delete it, or close its pull request, first."
+  fi
+  if git show-ref --quiet --verify "refs/heads/$branch"; then
+    die "Local branch '$branch' already exists, perhaps from a dry run. Delete it with: git branch -D $branch"
+  fi
+  if git cat-file -e "origin/main:$package_path" 2>/dev/null; then
+    die "'$package_path' already exists on main. It has been imported and is waiting for conversion."
+  fi
+  if git cat-file -e "origin/main:$PACKAGES_DIR/$package" 2>/dev/null; then
+    die "'$PACKAGES_DIR/$package' already exists on main. It has already been imported and converted."
+  fi
+
+  # A second set of tags in the same namespace would mix two histories, with no
+  # way to tell afterwards which tag came from which.
+  local existing_tags
+  existing_tags=$({
+    git ls-remote --tags origin "refs/tags/$package-v*" | sed -E 's#.*refs/tags/##; s#\^\{\}$##'
+    git tag --list "$package-v*"
+  } | sort -u)
+  [ -z "$existing_tags" ] || die "Tags in the '$package-v*' namespace already exist (on origin or locally):
+$(printf '%s\n' "$existing_tags" | indent)
+Delete them first."
+  ok "Ready to import"
+
+  step "Reading $source_repo"
+  local source_url="https://github.com/$source_repo.git" default_branch
+  default_branch=$(gh repo view "$source_repo" --json defaultBranchRef --jq '.defaultBranchRef.name') \
+    || die "Can't read $source_repo. Check the name and your GitHub access."
+  [ -n "$default_branch" ] || die "$source_repo has no default branch."
+  info "Importing:      $default_branch (default branch)"
+
+  local other_branches all_tags release_tags skipped_tags
+  other_branches=$(git ls-remote --heads "$source_url" | sed -E 's#.*refs/heads/##' | grep -vxF "$default_branch" || true)
+  all_tags=$(git ls-remote --tags "$source_url" | sed -E 's#.*refs/tags/##; s#\^\{\}$##' | sort -u)
+  release_tags=$(printf '%s\n' "$all_tags" | grep -E "$RELEASE_TAG_PATTERN" | sort -V || true)
+  skipped_tags=$(printf '%s\n' "$all_tags" | grep -vE "$RELEASE_TAG_PATTERN" | sort -V || true)
+
+  if [ -n "$other_branches" ]; then
+    warn "Leaving behind $(printf '%s\n' "$other_branches" | count_lines) other branch(es):"
+    printf '%s\n' "$other_branches" | indent
+  else
+    info "Other branches: none"
+  fi
+  info "Release tags:   $(printf '%s\n' "$release_tags" | count_lines)"
+  if [ -n "$skipped_tags" ]; then
+    info "Other tags:     $(printf '%s\n' "$skipped_tags" | count_lines), left behind: $(printf '%s\n' "$skipped_tags" | tr '\n' ' ')"
+  fi
+  [ -n "$release_tags" ] || warn "$source_repo has no vX.Y.Z tags. Release Please will treat its whole history as unreleased."
+
+  workdir=$(mktemp -d)
+  trap cleanup EXIT
+
+  step "Cloning $source_repo"
+  local clone="$workdir/source"
+  # --single-branch fetches only the tags that point into the default branch's
+  # history, so a tag missing from the clone isn't reachable from it.
+  git clone --quiet --single-branch --branch "$default_branch" "$source_url" "$clone"
+
+  local source_sha source_tree commit_count
+  source_sha=$(git -C "$clone" rev-parse HEAD)
+  source_tree=$(git -C "$clone" rev-parse 'HEAD^{tree}')
+  commit_count=$(git -C "$clone" rev-list --count HEAD)
+  info "HEAD:           $source_sha"
+  info "Commits:        $commit_count"
+
+  local tag unreachable_tags=""
+  while IFS= read -r tag; do
+    [ -n "$tag" ] || continue
+    if [[ "$tag" =~ $RELEASE_TAG_PATTERN ]]; then
+      git -C "$clone" rev-parse --verify --quiet "refs/tags/$tag" >/dev/null || unreachable_tags="$unreachable_tags $tag"
+    fi
+  done <<<"$release_tags"
+  if [ -n "$unreachable_tags" ]; then
+    warn "Left behind release tag(s) not reachable from $default_branch:$unreachable_tags"
+  fi
+
+  # Drop every tag that isn't a release tag, so filter-repo only rewrites and
+  # renames the ones we import.
+  while IFS= read -r tag; do
+    [[ "$tag" =~ $RELEASE_TAG_PATTERN ]] || git -C "$clone" tag -d "$tag" >/dev/null
+  done < <(git -C "$clone" tag --list)
+
+  step "Rewriting history into $package_path"
+  local filter_output
+  filter_output=$(git -C "$clone" filter-repo --force \
+    --to-subdirectory-filter "$package_path" \
+    --tag-rename ":$package-" 2>&1) \
+    || die "git filter-repo failed:
+$(printf '%s\n' "$filter_output" | indent)"
+
+  local imported_tags
+  imported_tags=$(git -C "$clone" tag --list | sort -V)
+  [ -z "$(printf '%s\n' "$imported_tags" | grep -vE "^$package-v[0-9]+\.[0-9]+\.[0-9]+$" || true)" ] \
+    || die "Unexpected tag names after the rewrite:
+$(printf '%s\n' "$imported_tags" | indent)"
+
+  [ "$(git -C "$clone" rev-parse "HEAD:$package_path")" = "$source_tree" ] \
+    || die "The rewritten tree doesn't match the source tree."
+  [ "$(git -C "$clone" rev-list --count HEAD)" = "$commit_count" ] \
+    || die "The commit count changed during the rewrite."
+
+  step "Building $branch from main"
+  worktree="$workdir/worktree"
+  git worktree add --quiet -b "$branch" "$worktree" origin/main
+  branch_created=true
+
+  git -C "$worktree" fetch --quiet --no-tags "$clone" "refs/heads/$default_branch"
+  local imported_head
+  imported_head=$(git -C "$worktree" rev-parse FETCH_HEAD)
+
+  local message_file="$workdir/merge-message.txt"
+  cat >"$message_file" <<MSG
+chore: import $source_repo into $package_path
+
+Imported with scripts/import-package.sh.
+
+Source:  https://github.com/$source_repo
+Ref:     $default_branch @ $source_sha
+Commits: $commit_count
+
+History was rewritten so every commit's paths sit under $package_path.
+Commit SHAs differ from the source repository. Authors, dates and messages
+don't.
+MSG
+  git -C "$worktree" merge --quiet --no-ff --no-edit --allow-unrelated-histories -F "$message_file" "$imported_head"
+
+  # ------------------------------------------------------------ checks ----
+
+  step "Checking the import"
+  local head merged_tree imported_count
+  head=$(git -C "$worktree" rev-parse HEAD)
+
+  merged_tree=$(git rev-parse "$head:$package_path")
+  [ "$merged_tree" = "$source_tree" ] || die "Tree hash: $package_path ($merged_tree) doesn't match the source ($source_tree)."
+  ok "Tree hash: $package_path matches the source tree ($source_tree)"
+
+  imported_count=$(git rev-list --count "$imported_head")
+  [ "$imported_count" = "$commit_count" ] || die "Commit count: imported $imported_count, source has $commit_count."
+  ok "Commit count: $imported_count imported, $commit_count in the source"
+
+  local outside
+  outside=$(git diff --name-only "origin/main" "$head" | grep -v "^$package_path/" || true)
+  [ -z "$outside" ] || die "The import changes files outside $package_path:
+$(printf '%s\n' "$outside" | indent)"
+  ok "Only $package_path changes"
+
+  local roots root_commit="" probe follow follow_count follow_oldest oldest reachback
+  roots=$(git rev-list --max-parents=0 "$imported_head")
+  [ "$(printf '%s\n' "$roots" | count_lines)" = "1" ] && root_commit="$roots"
+
+  probe=$(select_probe "$package_path" "$head" "$root_commit")
+  [ -n "$probe" ] || die "$package_path contains no files."
+
+  follow=$(git log --follow --format=%H "$head" -- "$package_path/$probe")
+  follow_count=$(printf '%s\n' "$follow" | count_lines)
+  follow_oldest=$(printf '%s\n' "$follow" | tail -1)
+  oldest=$(git log -1 --format='%h %ad %s' --date=short "$follow_oldest")
+
+  if [ -n "$root_commit" ] && git cat-file -e "$root_commit:$package_path/$probe" 2>/dev/null; then
+    [ "$follow_oldest" = "$root_commit" ] \
+      || die "--follow: git log --follow $package_path/$probe stopped at ${follow_oldest:-no commit}, not the root commit $root_commit."
+    reachback="reaches the root commit"
+  else
+    [ "$follow_count" -gt 1 ] \
+      || die "--follow: git log --follow $package_path/$probe reaches only $follow_count commit."
+    reachback="reaches $follow_count commits ($probe isn't in the root commit)"
+  fi
+  ok "--follow: $package_path/$probe $reachback, $follow_count commits, oldest $oldest"
+
+  local tag_count=0 tag_commit
+  while IFS= read -r tag; do
+    [ -n "$tag" ] || continue
+    tag_commit=$(git -C "$clone" rev-parse "refs/tags/$tag^{commit}")
+    git merge-base --is-ancestor "$tag_commit" "$imported_head" \
+      || die "Tag $tag points at $tag_commit, which isn't in the imported history."
+    tag_count=$((tag_count + 1))
+  done <<<"$imported_tags"
+  ok "Tags: $tag_count release tag(s) renamed $package-vX.Y.Z, all in the imported history"
+  [ -z "$imported_tags" ] || printf '%s\n' "$imported_tags" | tr '\n' ' ' | fold -s -w 76 | indent
+  printf '\n'
+
+  # ---------------------------------------------------------- PR body ----
+
+  local body_file="$workdir/pr-body.md"
+  cat >"$body_file" <<MSG
+Imports [\`$source_repo\`](https://github.com/$source_repo) into \`$package_path\` with its full history. Step 5 of the per-Action procedure.
+
+> [!WARNING]
+> Merge this with \`merge-import\`, not the merge button. It needs a merge commit: squash merging collapses all $commit_count commits into one, and the history is lost without any visible change to the files.
+
+- **Source:** \`$default_branch\` at \`$source_sha\`
+- **Commits:** $commit_count
+- **Release tags:** $tag_count, renamed \`$package-vX.Y.Z\` and pushed with this branch
+
+History was rewritten with \`git filter-repo --to-subdirectory-filter\`, so every commit's paths sit under \`$package_path\`. Commit SHAs differ from the source repository. Authors, dates and messages don't. No file was edited.
+
+\`$IMPORT_DIR/\` is ignored by npm workspaces, ESLint and Prettier, so the import can't break the build. Formatting and conversion to \`$PACKAGES_DIR/$package\` follow in their own pull requests.
+
+### Checks
+
+| Check | Result |
+| --- | --- |
+| Tree hash | \`$package_path\` is \`$merged_tree\`, the same as the source |
+| Commit count | $imported_count imported, $commit_count in the source |
+| \`--follow\` | \`$package_path/$probe\` $reachback, oldest \`$oldest\` |
+| Tags | $tag_count imported, all in the imported history |
+MSG
+
+  if $dry_run; then
+    step "Dry run complete"
+    info "Nothing was pushed. The branch $BOLD$branch$RESET is local, for inspection:"
+    info "    git log --oneline --graph $branch | head"
+    info "Delete it before the real import:"
+    info "    git branch -D $branch"
+    info ""
+    info "The pull request body would be:"
+    indent <"$body_file"
+    return
+  fi
+
+  step "Pushing $branch and $tag_count tag(s)"
+  git fetch --quiet --no-tags "$clone" "refs/tags/$package-v*:refs/tags/$package-v*"
+  git push --quiet --set-upstream origin "$branch"
+  branch_pushed=true
+  if [ "$tag_count" -gt 0 ]; then
+    # No --force: a collision should fail, not overwrite.
+    # shellcheck disable=SC2046
+    git push --quiet origin $(printf '%s\n' "$imported_tags" | sed 's#.*#refs/tags/&:refs/tags/&#')
+  fi
+  ok "Pushed"
+
+  step "Opening the pull request"
+  local pr_url
+  pr_url=$(gh pr create \
+    --repo "$monorepo" \
+    --base main \
+    --head "$branch" \
+    --title "chore: import $package" \
+    --body-file "$body_file")
+  ok "$pr_url"
+
+  info ""
+  info "${BOLD}Next:${RESET} merge it with merge-import, not the merge button. Then release the import lock."
+}
+
+main "$@"
