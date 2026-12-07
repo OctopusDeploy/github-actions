@@ -49,7 +49,7 @@ Shared config lives at the root: `tsconfig.base.json`, `eslint.config.mjs`, `.pr
 | `server-tests`      | One job per affected package whose tests do. Starts SQL Server and Octopus Server containers                                  |
 | `all-checks-passed` | Passes if the others passed or were skipped. Fails if a fork PR changes a package whose tests need a server                   |
 
-A package is affected if anything under `packages/<name>/` changed. Every package is affected if anything outside `packages/` changed (except `.release-please-manifest.json`), if a shared package changed, and on the nightly and manual runs.
+A package is affected if anything under `packages/<name>/` changed. Every package is affected if anything outside `packages/` changed (except `.release-please-manifest.json`) or a shared package changed. Only PRs are limited to the affected packages: pushes to `main`, the nightly run and manual runs test every package.
 
 A package whose tests need a server declares it in its `package.json`, and can define these scripts for the matrix jobs:
 

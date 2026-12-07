@@ -90,19 +90,19 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      # On schedule and workflow_dispatch, every package counts as affected.
+      # Only PRs test just the affected packages. Pushes to main, the nightly
+      # run and manual runs test every package.
       - name: Detect affected packages
         id: affected
         env:
           EVENT_NAME: ${{ github.event_name }}
           BASE_REF: ${{ github.base_ref }}
-          BEFORE: ${{ github.event.before }}
         run: |
-          case "$EVENT_NAME" in
-            pull_request) node scripts/affected-packages.mjs --base "origin/$BASE_REF" ;;
-            push) node scripts/affected-packages.mjs --base "$BEFORE" ;;
-            *) node scripts/affected-packages.mjs --all ;;
-          esac
+          if [ "$EVENT_NAME" = pull_request ]; then
+            node scripts/affected-packages.mjs --base "origin/$BASE_REF"
+          else
+            node scripts/affected-packages.mjs --all
+          fi
 
   local-tests:
     name: Local tests (${{ matrix.package }})

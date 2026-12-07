@@ -125,7 +125,7 @@ function changedFilesSince(root, base) {
   try {
     mergeBase = git(['merge-base', base, 'HEAD']).trim();
   } catch {
-    // For example, the first push of a branch (base is all zeros) or a force push.
+    // For example, when base isn't in the fetched history.
     console.error(`::warning::No merge base between ${base} and HEAD, so every package counts as affected.`);
     return 'all';
   }
