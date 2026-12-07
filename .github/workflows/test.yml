@@ -237,8 +237,10 @@ jobs:
         run: docker logs "$OCTOPUS_CONTAINER" || true
 
   # The only required check, so adding a package never means changing the
-  # branch rules.
+  # branch rules. Branch protection requires it by its name, "All checks
+  # passed", not by the job ID.
   all-checks-passed:
+    name: All checks passed
     needs: [static, changes, local-tests, server-tests]
     if: always()
     runs-on: ubuntu-latest
