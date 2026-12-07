@@ -117,6 +117,8 @@ jobs:
       fail-fast: false
       matrix:
         package: ${{ fromJSON(needs.changes.outputs.local) }}
+    env:
+      PACKAGE: ${{ matrix.package }}
     steps:
       - name: Check out code
         uses: actions/checkout@v6.1.0
@@ -132,13 +134,9 @@ jobs:
 
       - name: Build
         run: npm run build -w "packages/$PACKAGE"
-        env:
-          PACKAGE: ${{ matrix.package }}
 
       - name: Run integration tests
         run: npm run --if-present test:integration -w "packages/$PACKAGE"
-        env:
-          PACKAGE: ${{ matrix.package }}
 
   server-tests:
     name: Server tests (${{ matrix.package }})
