@@ -21,15 +21,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Check the Release Please token is set
-        env:
-          RELEASE_PLEASE_GITHUB_TOKEN: ${{ secrets.RELEASE_PLEASE_GITHUB_TOKEN }}
-        run: |
-          if [ -z "$RELEASE_PLEASE_GITHUB_TOKEN" ]; then
-            echo "::error::The RELEASE_PLEASE_GITHUB_TOKEN secret isn't set. It's the dedicated Release Please token created with SecOps."
-            exit 1
-          fi
-
       # The dedicated token, not GITHUB_TOKEN: GitHub doesn't start workflows
       # for PRs and releases that GITHUB_TOKEN creates. Release PRs need
       # test.yml to pass, and a published release starts distribute-release.yml.
