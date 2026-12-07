@@ -11,7 +11,9 @@
 # the run ends, including on failure or Ctrl-C.
 #
 # It only ever changes allow_merge_commit. It never touches branch protection,
-# whose rules (approval, required checks, up to date) still apply to the merge.
+# and doesn't rely on it either: it refuses to merge unless the pull request is
+# approved and every check on it has passed, whatever branch protection
+# requires. Any rules branch protection does set still apply to the merge.
 #
 # Needs admin on the monorepo, to change the setting. The setting applies to the
 # whole repository, so imports run one at a time: run this while holding the
@@ -27,7 +29,8 @@ usage() {
 Usage: scripts/merge-import.sh <package> [--dry-run]
 
   <package>  package name, as given to import-package.sh, e.g. await-task-action
-  --dry-run  run every check, but don't change any setting or merge anything
+  --dry-run  run every check, but don't change any setting or merge anything.
+             Doesn't need admin.
 
 Merges the open pull request from import/<package> with a merge commit. Merge
 commits are allowed only for the merge, and disallowed again however the run
@@ -75,28 +78,53 @@ monorepo_slug() {
 
 repo=""
 merge_commits_allowed=false
+# Holds the refs fetched to check the history locally. on_exit deletes them.
+import_refs=""
+# Whether a failed run should remind you about the import lock.
+lock_reminder=false
 
 # Sets allow_merge_commit, then reads it back: the merge, and the restore, only
 # count once the repository reports the new value. Sends that one field only.
 set_merge_commits() {
-  local value="$1" actual
+  local value="$1" actual attempt
   gh api --method PATCH "repos/$repo" -F "allow_merge_commit=$value" --silent || return 1
-  actual=$(gh api "repos/$repo" --jq .allow_merge_commit) || return 1
-  [ "$actual" = "$value" ]
+  # A read straight after the write can still return the old value, so a
+  # mismatch, or a failed read, is retried before it counts.
+  for attempt in 1 2 3 4 5; do
+    actual=$(gh api "repos/$repo" --jq .allow_merge_commit) || actual=""
+    [ "$actual" != "$value" ] || return 0
+    [ "$attempt" -eq 5 ] || sleep 2
+  done
+  return 1
+}
+
+delete_import_refs() {
+  [ -n "$import_refs" ] || return 0
+  local refs
+  refs=$(git for-each-ref --format='delete %(refname)' "$import_refs/" 2>/dev/null) || return 0
+  [ -z "$refs" ] || printf '%s\n' "$refs" | git update-ref --stdin 2>/dev/null || true
 }
 
 # Runs however the script ends. INT, TERM and HUP exit through it too.
-restore_settings() {
+on_exit() {
   local status=$?
+  # A second Ctrl-C or signal must not cut the restore short: an exit from
+  # inside this trap would end the script with merge commits still allowed,
+  # and without the message below.
+  trap '' INT TERM HUP
   if $merge_commits_allowed; then
     if set_merge_commits false; then
       merge_commits_allowed=false
       ok "Merge commits disallowed again"
     else
-      printf '\n%sERROR: Merge commits are still allowed on %s. Disallow them now with:\n    gh api --method PATCH repos/%s -F allow_merge_commit=false%s\n' \
-        "$RED" "$repo" "$repo" "$RESET" >&2
+      printf '\n%sERROR: Merge commits may still be allowed on %s. Check, and disallow them, with:\n    gh api repos/%s --jq .allow_merge_commit\n    gh api --method PATCH repos/%s -F allow_merge_commit=false%s\n' \
+        "$RED" "$repo" "$repo" "$repo" "$RESET" >&2
       [ "$status" -ne 0 ] || status=1
     fi
+  fi
+  delete_import_refs
+  if [ "$status" -ne 0 ] && $lock_reminder; then
+    warn "You still hold the import lock. Keep it while you fix the problem above and run this again, or release it in the team Slack channel."
   fi
   exit "$status"
 }
@@ -136,6 +164,12 @@ main() {
 
   local branch="import/$package" title="chore: import $package"
 
+  trap on_exit EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  $dry_run || lock_reminder=true
+
   step "Checking prerequisites"
   require_command git "Install git."
   require_command gh "Install the GitHub CLI: https://cli.github.com"
@@ -158,14 +192,26 @@ main() {
   settings=$(gh api "repos/$repo" --jq '"\(.permissions.admin) \(.allow_merge_commit)"') \
     || die "Can't read $repo's settings."
   read -r is_admin allow_merge <<<"$settings"
-  [ "$is_admin" = true ] \
-    || die "You need admin on $repo to change its merge settings. Ask someone who has it to run this."
+  if [ "$is_admin" = true ]; then
+    ok "Admin on $repo"
+  elif $dry_run; then
+    warn "You don't have admin on $repo, so a real run would stop here. The dry run carries on with the other checks."
+  else
+    die "You need admin on $repo to change its merge settings. Ask someone who has it to run this."
+  fi
   # Already allowed means another import is merging, or an earlier run was
   # killed before it could restore the setting. Either way, stop.
-  [ "$allow_merge" = false ] || die "Merge commits are already allowed on $repo. Another import may be merging, or an earlier run didn't finish. If neither, disallow them with:
+  case "$allow_merge" in
+    false) ok "Merge commits are disallowed" ;;
+    true) die "Merge commits are already allowed on $repo. Another import may be merging, or an earlier run didn't finish. If neither, disallow them with:
     gh api --method PATCH repos/$repo -F allow_merge_commit=false
-and run this again."
-  ok "Admin on $repo, and merge commits are disallowed"
+and run this again." ;;
+    *)
+      # GitHub only shows the merge settings to admins.
+      $dry_run || die "Can't read $repo's allow_merge_commit setting (got: $allow_merge)."
+      warn "Can't read whether merge commits are allowed without admin. A real run checks they're disallowed."
+      ;;
+  esac
 
   step "Checking the import pull request"
   local prs pr_count pr
@@ -197,6 +243,40 @@ and run this again."
   [ "$auto_merge" = false ] || die "Auto-merge is on for #$pr, and would squash it. Turn it off with:
     gh pr merge $pr --repo $repo --disable-auto"
 
+  # Checked here, not left to branch protection, which may not require either.
+  local reviews decision approvals changes_requested
+  reviews=$(gh pr view "$pr" --repo "$repo" --json reviewDecision,latestReviews \
+    --jq '[(.reviewDecision // "NONE"), ([.latestReviews[] | select(.state == "APPROVED")] | length), ([.latestReviews[] | select(.state == "CHANGES_REQUESTED")] | length)] | map(tostring) | join(" ")') \
+    || die "Can't read #$pr's reviews."
+  read -r decision approvals changes_requested <<<"$reviews"
+  [ "$decision" != CHANGES_REQUESTED ] && [ "$changes_requested" -eq 0 ] \
+    || die "Changes were requested on #$pr. Resolve them, and get it approved, first."
+  [ "$decision" != REVIEW_REQUIRED ] && [ "$approvals" -gt 0 ] \
+    || die "#$pr isn't approved. Get it approved first."
+  ok "Approved ($approvals approval(s))"
+
+  # The first line is the head the checks belong to, so they can't be for an
+  # older or newer commit than the one that will be merged.
+  local checks checks_head state name passed=0 failing="" pending=""
+  checks=$(gh pr view "$pr" --repo "$repo" --json headRefOid,statusCheckRollup \
+    --jq '.headRefOid, (.statusCheckRollup[] | "\(if .__typename == "StatusContext" then .state elif .status == "COMPLETED" then .conclusion else "PENDING" end) \(.name // .context)")') \
+    || die "Can't read #$pr's checks."
+  checks_head=$(printf '%s\n' "$checks" | sed -n 1p)
+  [ "$checks_head" = "$head_sha" ] || die "#$pr's head moved from $head_sha to $checks_head while it was being checked. Run this again."
+  while read -r state name; do
+    case "$state" in
+      SUCCESS | NEUTRAL | SKIPPED) passed=$((passed + 1)) ;;
+      PENDING | EXPECTED | QUEUED | IN_PROGRESS | WAITING | REQUESTED) pending="$pending"$'\n'"    $name" ;;
+      *) failing="$failing"$'\n'"    $name ($state)" ;;
+    esac
+  done < <(printf '%s\n' "$checks" | sed 1d | grep .)
+  [ -z "$failing" ] || die "Checks failed on #$pr:$failing
+See: gh pr checks $pr --repo $repo"
+  [ -z "$pending" ] || die "Checks are still running on #$pr:$pending
+Wait for them, then run this again."
+  [ "$passed" -gt 0 ] || die "No checks have run on #$pr's head yet. Wait for them, then run this again."
+  ok "Checks: all $passed passed"
+
   # GitHub works the merge state out in the background, so it can be UNKNOWN
   # for a few seconds after a push.
   local merge_state="" attempt
@@ -208,7 +288,8 @@ and run this again."
   done
   case "$merge_state" in
     CLEAN | HAS_HOOKS) ok "#$pr is ready to merge ($merge_state)" ;;
-    UNSTABLE) warn "#$pr has failing checks that aren't required. Check them before merging: gh pr checks $pr --repo $repo" ;;
+    UNSTABLE) die "GitHub reports failing checks on #$pr (merge state: UNSTABLE). See:
+    gh pr checks $pr --repo $repo" ;;
     BEHIND) die "#$pr is behind main. Update it with:
     gh pr update-branch $pr --repo $repo
 That merges main into the branch, which keeps the history. Then wait for the checks and run this again." ;;
@@ -221,18 +302,24 @@ That merges main into the branch, which keeps the history. Then wait for the che
   # The tags were pushed with the branch. Merging the branch makes them
   # reachable from main, so each must already be in its history. A tag that
   # isn't would be left pointing outside main, for example from an earlier,
-  # abandoned import.
-  local tags tag tag_count=0 comparison
-  tags=$(gh api --paginate "repos/$repo/git/matching-refs/tags/$package-v" --jq '.[].ref | sub("^refs/tags/"; "")') \
-    || die "Can't list $repo's $package-v* tags."
+  # abandoned import. Checked against a local fetch: GitHub's compare API works
+  # out the whole diff, which can time out on an import's history.
+  import_refs="refs/merge-import/$package"
+  git fetch --quiet --no-tags origin \
+    "+refs/heads/$branch:$import_refs/head" \
+    "+refs/tags/$package-v*:$import_refs/tags/$package-v*" \
+    || die "Can't fetch $branch and its $package-v* tags from origin."
+  local fetched_head
+  fetched_head=$(git rev-parse "$import_refs/head")
+  [ "$fetched_head" = "$head_sha" ] \
+    || die "$branch is at $fetched_head on origin, not #$pr's head $head_sha. Something was pushed while it was being checked. Run this again."
+
+  local tags tag tag_count=0
+  tags=$(git for-each-ref --format='%(refname:lstrip=4)' "$import_refs/tags/")
   while IFS= read -r tag; do
     [ -n "$tag" ] || continue
-    comparison=$(gh api "repos/$repo/compare/$tag...$head_sha" --jq .status) \
-      || die "Can't compare tag $tag with #$pr's head."
-    case "$comparison" in
-      ahead | identical) ;;
-      *) die "Tag $tag isn't in #$pr's history ($tag...$head_sha is $comparison). It may be left from an earlier import. Delete it before merging." ;;
-    esac
+    git merge-base --is-ancestor "$import_refs/tags/$tag^{commit}" "$head_sha" \
+      || die "Tag $tag isn't in #$pr's history. It may be left from an earlier import. Delete it before merging."
     tag_count=$((tag_count + 1))
   done <<<"$tags"
   if [ "$tag_count" -gt 0 ]; then
@@ -250,17 +337,13 @@ That merges main into the branch, which keeps the history. Then wait for the che
     info "    1. allow merge commits on $repo"
     info "    2. merge #$pr at $head_sha as a merge commit: $subject"
     info "    3. disallow merge commits again, however the run ends"
-    info "Branch protection is never changed, and its rules still apply to the merge."
+    info "It merges only an approved pull request whose checks have all passed. Branch protection is never changed, and any rules it sets still apply to the merge."
     return
   fi
 
   # ---------------------------------------------------------- merge ------
 
   step "Merging #$pr"
-  trap restore_settings EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  trap 'exit 129' HUP
 
   # Set before the call: if the call times out after GitHub applied it, the
   # restore still runs.
@@ -288,23 +371,38 @@ That merges main into the branch, which keeps the history. Then wait for the che
   # ----------------------------------------------------------- checks ----
 
   step "Checking the merge"
-  local merge_sha parents second extra
+  local merge_sha parents first second extra
   merge_sha=$(gh pr view "$pr" --repo "$repo" --json mergeCommit --jq '.mergeCommit.oid // ""') \
     || die "Can't read #$pr's merge commit."
   [ -n "$merge_sha" ] || die "#$pr has no merge commit."
-  parents=$(gh api "repos/$repo/commits/$merge_sha" --jq '[.parents[].sha] | join(" ")') \
-    || die "Can't read commit $merge_sha."
-  read -r _ second extra <<<"$parents"
-  [ -n "$second" ] && [ -z "$extra" ] \
+  git fetch --quiet --no-tags origin "+refs/heads/main:$import_refs/main" \
+    || die "Can't fetch main from origin to check the merge."
+  git merge-base --is-ancestor "$merge_sha" "$import_refs/main" \
+    || die "#$pr was merged as $merge_sha, but that commit isn't on main."
+  parents=$(git show -s --format=%P "$merge_sha")
+  read -r first second extra <<<"$parents"
+  [ -n "$first" ] && [ -n "$second" ] && [ -z "$extra" ] \
     || die "#$pr was merged as $merge_sha, which isn't a two-parent merge commit (parents: ${parents:-none}). The imported history isn't on main."
   [ "$second" = "$head_sha" ] \
     || die "$merge_sha's second parent is $second, not #$pr's head $head_sha."
-  ok "Merge commit: $merge_sha, with #$pr's head as its second parent"
-  [ "$tag_count" -eq 0 ] || ok "Tags: $tag_count $package-v* tag(s), now reachable from main"
+  ok "Merge commit: $merge_sha, on main, with #$pr's head as its second parent"
 
+  while IFS= read -r tag; do
+    [ -n "$tag" ] || continue
+    git merge-base --is-ancestor "$import_refs/tags/$tag^{commit}" "$import_refs/main" \
+      || die "Tag $tag isn't reachable from main after the merge."
+  done <<<"$tags"
+  [ "$tag_count" -eq 0 ] || ok "Tags: $tag_count $package-v* tag(s), all reachable from main"
+
+  # README.md if the import has one, otherwise its first file.
+  local blame_file="$IMPORT_DIR/$package/README.md"
+  git cat-file -e "$import_refs/main:$blame_file" 2>/dev/null \
+    || blame_file=$(git ls-tree -r --name-only "$import_refs/main" -- "$IMPORT_DIR/$package/" | awk 'NR == 1')
+
+  lock_reminder=false
   info ""
   info "${BOLD}Next:${RESET} release the import lock in the team Slack channel. Check that git blame shows the original authors:"
-  info "    git fetch origin main && git blame origin/main -- $IMPORT_DIR/$package/README.md | head"
+  info "    git fetch origin main && git blame origin/main -- ${blame_file:-$IMPORT_DIR/$package} | head"
   info "Then lint and format $IMPORT_DIR/$package in its own pull request (step 7)."
 }
 
