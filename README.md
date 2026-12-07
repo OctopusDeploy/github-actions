@@ -79,3 +79,14 @@ A package whose tests need a server declares it in its `package.json`, and can d
 - The workflow uses the `RELEASE_PLEASE_GITHUB_TOKEN` secret rather than `GITHUB_TOKEN`, because GitHub doesn't start workflows for PRs and releases that `GITHUB_TOKEN` creates. Release PRs need `test.yml` to pass like any other PR.
 - A release PR's title comes from Release Please, `chore(main): release <package> X.Y.Z`. The version bump comes from the Conventional Commit titles of the PRs merged since the last release that change files under `packages/<package>/`.
 - It doesn't use the `node-workspace` plugin. A release PR bumps the version in the package's `package.json` but not in the root `package-lock.json`. `npm ci` accepts that, and the next `npm install` updates the lockfile. By default the plugin merges every package's release PR into one. Even without that, its lockfile change would make every package affected, so each release PR would test all of them.
+
+### Distribution
+
+`.github/workflows/distribute-release.yml` publishes each release to its distribution repository, `OctopusDeploy/<package>`, which is what `uses: OctopusDeploy/<package>@vN` runs. It starts when a release is published, or by hand with a monorepo release tag, such as `await-task-action-v4.1.0`.
+
+- It commits exactly `action.yml`, `README.md`, `CHANGELOG.md`, `LICENSE` and `dist/` as `Release vX.Y.Z`, without the README's `# x-release-please-major` comments. The commit goes on the default branch if it's the repository's highest release. A backport follows the release before it, and is only reachable from its tags.
+- It creates `vX.Y.Z`, and moves `vX.Y` and `vX` only if this release is the highest in their line, so a backport never pulls a floating tag backwards and other majors are never touched. The branch and tags change in one atomic push.
+- It creates a full GitHub release with the monorepo release's notes, marked latest only if it's the highest version, then calls `smoke-test.yml` for the package's major.
+- It pushes with a token from the distribution GitHub App (`ACTIONS_DISTRIBUTION_APP_CLIENT_ID` and `ACTIONS_DISTRIBUTION_APP_PRIVATE_KEY`), limited to that repository's contents.
+- Running it again for the same release changes nothing, or finishes what an earlier run didn't. It fails if `vX.Y.Z` already exists with other files: release a new version instead.
+- One run at a time per distribution repository. If a third release for the same repository is waiting, it replaces the second, and the second has to be run again by hand.

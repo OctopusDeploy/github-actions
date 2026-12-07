@@ -1,0 +1,32 @@
+name: Smoke test
+
+# A placeholder, so distribute-release.yml can call it. BMBB-1596 replaces the
+# job with the generated workflow tests against OctopusDeploy/<package>@v<major>,
+# and adds the nightly and manual triggers.
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: The package to test, such as await-task-action
+        required: true
+        type: string
+      major:
+        description: The major version to test, such as 4
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  smoke-test:
+    name: Smoke test (${{ inputs.package }}@v${{ inputs.major }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: No smoke tests yet
+        env:
+          PACKAGE: ${{ inputs.package }}
+          MAJOR: ${{ inputs.major }}
+        run: echo "::notice::No smoke tests yet for OctopusDeploy/$PACKAGE@v$MAJOR. BMBB-1596 adds them."
