@@ -6,9 +6,12 @@ on:
     branches:
       - main
   schedule:
-    # Every package, nightly. It has to finish before RepositoryHealthReport
-    # checks for failing scheduled builds at 22:00 UTC.
-    - cron: '0 19 * * *'
+    # Every package, nightly at 5am Brisbane time (19:00 UTC). It has to finish
+    # before RepositoryHealthReport checks for failing scheduled builds at 8am
+    # Brisbane time (22:00 UTC). Brisbane has no daylight saving, so the gap
+    # stays the same all year.
+    - cron: '0 5 * * *'
+      timezone: Australia/Brisbane
   workflow_dispatch:
 
 permissions:
