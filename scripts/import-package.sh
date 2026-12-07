@@ -23,6 +23,7 @@ set -euo pipefail
 readonly IMPORT_DIR="imported"
 readonly PACKAGES_DIR="packages"
 readonly SOURCE_OWNER="OctopusDeploy"
+readonly MONOREPO_NAME="github-actions"
 readonly RELEASE_TAG_PATTERN='^v[0-9]+\.[0-9]+\.[0-9]+$'
 
 usage() {
@@ -76,10 +77,15 @@ check_dependencies() {
     || die "git filter-repo is required but not installed. Run 'brew install git-filter-repo' or 'pip install git-filter-repo'."
 }
 
+# Prints origin as owner/repo. gh reads every form of remote URL (https,
+# git@host:, ssh://, with or without a user or .git) and fails if the
+# repository can't be read, so a bad origin stops the run before anything is
+# pushed.
 monorepo_slug() {
   local url
   url=$(git remote get-url origin 2>/dev/null) || die "This repository has no 'origin' remote."
-  printf '%s\n' "$url" | sed -E 's#^git@github\.com:#https://github.com/#; s#^https://github\.com/##; s#\.git$##'
+  gh repo view "$url" --json nameWithOwner --jq .nameWithOwner \
+    || die "Can't read origin ($url) as a GitHub repository. Check the remote and your GitHub access."
 }
 
 # Picks the file that `git log --follow` traces. A file that already exists in
@@ -116,6 +122,7 @@ worktree=""
 branch=""
 branch_created=false
 branch_pushed=false
+import_refs=""
 
 cleanup() {
   local status=$?
@@ -125,6 +132,10 @@ cleanup() {
   # A failed run leaves nothing behind, so it can simply be run again.
   if [ "$status" -ne 0 ] && $branch_created && ! $branch_pushed; then
     git branch -D "$branch" >/dev/null 2>&1 || true
+  fi
+  # The imported history and tags are only held here until they're pushed.
+  if [ -n "$import_refs" ]; then
+    git for-each-ref --format='delete %(refname)' "$import_refs/" | git update-ref --stdin >/dev/null 2>&1 || true
   fi
   [ -z "$workdir" ] || rm -rf "$workdir"
 }
@@ -179,6 +190,10 @@ main() {
 
   local monorepo
   monorepo=$(monorepo_slug)
+  # Any owner, so it can be tried on a fork. Run in an Action's own repository,
+  # it would import that repository into itself.
+  [ "${monorepo#*/}" = "$MONOREPO_NAME" ] \
+    || die "origin is $monorepo. Run this in the $MONOREPO_NAME monorepo, or a fork of it."
   info "Monorepo:       $monorepo"
   info "Source:         $source_repo"
   info "Target:         $package_path"
@@ -296,9 +311,14 @@ $(printf '%s\n' "$imported_tags" | indent)"
   git worktree add --quiet -b "$branch" "$worktree" origin/main
   branch_created=true
 
-  git -C "$worktree" fetch --quiet --no-tags "$clone" "refs/heads/$default_branch"
+  # The tags go under the script's own refs, not refs/tags, so they never mix
+  # with your tags. cleanup deletes these refs however the run ends.
+  import_refs="refs/import-package/$package"
+  git -C "$worktree" fetch --quiet --no-tags "$clone" \
+    "+refs/heads/$default_branch:$import_refs/head" \
+    "+refs/tags/*:$import_refs/tags/*"
   local imported_head
-  imported_head=$(git -C "$worktree" rev-parse FETCH_HEAD)
+  imported_head=$(git rev-parse "$import_refs/head")
 
   local message_file="$workdir/merge-message.txt"
   cat >"$message_file" <<MSG
@@ -411,24 +431,33 @@ MSG
   fi
 
   step "Pushing $branch and $tag_count tag(s)"
-  git fetch --quiet --no-tags "$clone" "refs/tags/$package-v*:refs/tags/$package-v*"
-  git push --quiet --set-upstream origin "$branch"
+  # One atomic push: the branch and every tag land, or none of them do, so a
+  # failed push can simply be run again. No --force: a collision should fail,
+  # not overwrite.
+  local refspecs=("refs/heads/$branch:refs/heads/$branch")
+  while IFS= read -r tag; do
+    [ -n "$tag" ] || continue
+    refspecs+=("$import_refs/tags/$tag:refs/tags/$tag")
+  done <<<"$imported_tags"
+  git push --quiet --atomic --set-upstream origin "${refspecs[@]}"
   branch_pushed=true
-  if [ "$tag_count" -gt 0 ]; then
-    # No --force: a collision should fail, not overwrite.
-    # shellcheck disable=SC2046
-    git push --quiet origin $(printf '%s\n' "$imported_tags" | sed 's#.*#refs/tags/&:refs/tags/&#')
-  fi
   ok "Pushed"
 
   step "Opening the pull request"
-  local pr_url
-  pr_url=$(gh pr create \
+  local title="chore: import $package" pr_url saved_body
+  if ! pr_url=$(gh pr create \
     --repo "$monorepo" \
     --base main \
     --head "$branch" \
-    --title "chore: import $package" \
-    --body-file "$body_file")
+    --title "$title" \
+    --body-file "$body_file"); then
+    # cleanup deletes $workdir, so keep the body, and its check results, where
+    # the command below can still find it.
+    saved_body=$(mktemp "${TMPDIR:-/tmp}/import-$package-pr-body.XXXXXX")
+    cp "$body_file" "$saved_body"
+    die "$branch and its tags are pushed, but the pull request couldn't be opened. Open it with:
+    gh pr create --repo $monorepo --base main --head $branch --title '$title' --body-file $saved_body"
+  fi
   ok "$pr_url"
 
   info ""
