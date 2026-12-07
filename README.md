@@ -46,7 +46,7 @@ Shared config lives at the root: `tsconfig.base.json`, `eslint.config.mjs`, `.pr
 | `static`            | Format, typecheck, lint, unit tests and build for every package, then fails if `dist/` or the generated smoke tests are stale |
 | `changes`           | Runs `scripts/affected-packages.mjs` to pick the packages to test                                                             |
 | `local-tests`       | One job per affected package whose tests don't need an Octopus Server                                                         |
-| `server-tests`      | One job per affected package whose tests do. Starts SQL Server and Octopus Server containers                                  |
+| `server-tests`      | One job per affected package whose tests do, with SQL Server and Octopus Server containers                                    |
 | `all-checks-passed` | Passes if the others passed or were skipped. Fails if a fork PR changes a package whose tests need a server                   |
 
 A package is affected if anything under `packages/<name>/` changed. Every package is affected if anything outside `packages/` changed (except `.release-please-manifest.json`) or a shared package changed. Only PRs are limited to the affected packages: pushes to `main`, the nightly run and manual runs test every package.
@@ -67,3 +67,4 @@ A package whose tests need a server declares it in its `package.json`, and can d
 - `setup-fixtures` creates the package's Space and fixtures and writes their IDs to `$GITHUB_OUTPUT`. `test:integration` and `teardown-fixtures` get them as JSON in `OCTOPUS_TEST_FIXTURES`.
 - The server is at `OCTOPUS_TEST_URL`, with the admin API key in `OCTOPUS_TEST_API_KEY`.
 - The server image tag comes from the `OCTOPUS_SERVER_TAG` repository variable, `latest` by default.
+- SQL Server and Octopus Server run as service containers. They need the `DB_IMAGE_SA_PASSWORD`, `OD_IMAGE_ADMIN_API_KEY` and `OCTOPUS_SERVER_BASE64_LICENSE` secrets, the same names as in the old repositories.

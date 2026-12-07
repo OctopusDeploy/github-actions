@@ -155,6 +155,32 @@ jobs:
     env:
       PACKAGE: ${{ matrix.package }}
       OCTOPUS_TEST_URL: http://localhost:8080
+      OCTOPUS_TEST_API_KEY: ${{ secrets.OD_IMAGE_ADMIN_API_KEY }}
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_PID: Developer
+          MSSQL_SA_PASSWORD: ${{ secrets.DB_IMAGE_SA_PASSWORD }}
+        # The image has no health check of its own. With this one, GitHub waits
+        # until SQL Server accepts connections before running the steps.
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" || exit 1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 30
+          --health-start-period 10s
+      octopus:
+        image: octopusdeploy/octopusdeploy:${{ vars.OCTOPUS_SERVER_TAG || 'latest' }}
+        env:
+          ACCEPT_EULA: Y
+          ENABLE_USAGE: N
+          DB_CONNECTION_STRING: Server=mssql;Database=OctopusDeploy;User Id=sa;Password=${{ secrets.DB_IMAGE_SA_PASSWORD }};TrustServerCertificate=true
+          ADMIN_API_KEY: ${{ secrets.OD_IMAGE_ADMIN_API_KEY }}
+          OCTOPUS_SERVER_BASE64_LICENSE: ${{ secrets.OCTOPUS_SERVER_BASE64_LICENSE }}
+        ports:
+          - 8080:8080
     steps:
       - name: Check out code
         uses: actions/checkout@v6.1.0
@@ -165,64 +191,24 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
-      # Started here rather than as service containers, so the SA password and
-      # admin API key can be generated for each run.
-      - name: Start Octopus Server
+      - name: Install dependencies
+        run: npm ci
+
+      # The Octopus image has no health check, so GitHub doesn't wait for it.
+      - name: Wait for Octopus Server
         env:
-          OCTOPUS_SERVER_TAG: ${{ vars.OCTOPUS_SERVER_TAG || 'latest' }}
-          OCTOPUS_SERVER_BASE64_LICENSE: ${{ secrets.OCTOPUS_SERVER_BASE64_LICENSE }}
+          OCTOPUS_CONTAINER: ${{ job.services.octopus.id }}
         run: |
-          # SQL Server requires upper and lower case letters and a digit.
-          sa_password="$(openssl rand -hex 16)Aa1"
-          api_key="API-$(openssl rand -hex 16 | tr '[:lower:]' '[:upper:]')"
-          echo "::add-mask::$sa_password"
-          echo "::add-mask::$api_key"
-          echo "OCTOPUS_TEST_API_KEY=$api_key" >> "$GITHUB_ENV"
-
-          docker network create octopus
-
-          MSSQL_SA_PASSWORD="$sa_password" docker run --detach --name mssql --network octopus \
-            --env ACCEPT_EULA=Y --env MSSQL_PID=Developer --env MSSQL_SA_PASSWORD \
-            mcr.microsoft.com/mssql/server:2022-latest
-
-          echo "Waiting for SQL Server"
-          sql_ready=false
           for _ in $(seq 60); do
-            # Single quotes, so the password is expanded inside the container.
-            # shellcheck disable=SC2016
-            if docker exec mssql bash -c '/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -Q "SELECT 1"' > /dev/null 2>&1; then
-              sql_ready=true
-              break
-            fi
-            sleep 5
-          done
-          if [ "$sql_ready" != true ]; then
-            echo "::error::SQL Server didn't start within 5 minutes."
-            docker logs mssql
-            exit 1
-          fi
-
-          DB_CONNECTION_STRING="Server=mssql;Database=OctopusDeploy;User Id=sa;Password=$sa_password;TrustServerCertificate=true" \
-          ADMIN_API_KEY="$api_key" \
-            docker run --detach --name octopus --network octopus --publish 8080:8080 \
-            --env ACCEPT_EULA=Y --env ENABLE_USAGE=N \
-            --env DB_CONNECTION_STRING --env ADMIN_API_KEY --env OCTOPUS_SERVER_BASE64_LICENSE \
-            "octopusdeploy/octopusdeploy:$OCTOPUS_SERVER_TAG"
-
-          echo "Waiting for Octopus Server"
-          for _ in $(seq 60); do
-            if curl --silent --fail --header "X-Octopus-ApiKey: $api_key" "$OCTOPUS_TEST_URL/api/users/me" > /dev/null; then
+            if curl --silent --fail --header "X-Octopus-ApiKey: $OCTOPUS_TEST_API_KEY" "$OCTOPUS_TEST_URL/api/users/me" > /dev/null; then
               echo "Octopus Server is up"
               exit 0
             fi
             sleep 5
           done
           echo "::error::Octopus Server didn't start within 5 minutes."
-          docker logs octopus
+          docker logs "$OCTOPUS_CONTAINER"
           exit 1
-
-      - name: Install dependencies
-        run: npm ci
 
       - name: Build
         run: npm run build -w "packages/$PACKAGE"
@@ -246,7 +232,9 @@ jobs:
 
       - name: Show Octopus Server logs
         if: failure()
-        run: docker logs octopus || true
+        env:
+          OCTOPUS_CONTAINER: ${{ job.services.octopus.id }}
+        run: docker logs "$OCTOPUS_CONTAINER" || true
 
   # The only required check, so adding a package never means changing the
   # branch rules.
