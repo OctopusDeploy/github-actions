@@ -1,7 +1,6 @@
 // Checks release-please-config.json and .release-please-manifest.json against
 // the packages, so a package can't be left out of releases, or released when it
-// shouldn't be, without a failing test. With no packages yet, only the
-// repository-wide settings are checked.
+// shouldn't be.
 
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -59,16 +58,14 @@ describe('release-please-config.json', () => {
         assert.match(name, /^[a-z0-9][a-z0-9-]*$/);
         // GitHub ignores case in owner and repository names, so these lines work too.
         const own = new RegExp(`uses:\\s*['"]?OctopusDeploy/${name}@v\\d+(?![\\d.])`, 'i');
-        // Release Please finds the annotation anywhere on the line, with or without a space after #.
         const marker = /x-release-please-major/;
         const lines = readFileSync(join(root, path, 'README.md'), 'utf8').split('\n');
 
         const unmarked = lines.filter((line) => own.test(line) && !marker.test(line));
         assert.deepEqual(unmarked, [], 'Each of these needs an inline # x-release-please-major comment');
 
-        // Release Please replaces the first number on the line with the new major,
-        // so anywhere else the annotation breaks the line: @v4.0.8 would become
-        // @v5.0.8, and another Action's @v4 would become this one's major.
+        // Release Please replaces the first number on an annotated line, so on any
+        // other line it changes the wrong one: @v4.0.8 would become @v5.0.8.
         const misplaced = lines.filter((line) => marker.test(line) && !own.test(line));
         assert.deepEqual(misplaced, [], `Only uses: OctopusDeploy/${name}@vN lines can have # x-release-please-major`);
       });

@@ -1,9 +1,5 @@
 name: Release Please
 
-# Opens and updates a release PR for each package with releasable changes, and
-# creates the GitHub release and <package>-vX.Y.Z tag when one merges. The
-# packages and how they're released are in release-please-config.json.
-
 on:
   push:
     branches:
@@ -13,9 +9,8 @@ on:
 permissions:
   contents: read
 
-# One run at a time. Each run works from the state of main, so a run that's
-# waiting can replace an older one that's waiting, but a running one is never
-# cancelled part way through a release.
+# Never cancel a run part way through a release. A waiting run can replace an
+# older waiting one, because each run reads the latest main.
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
@@ -26,8 +21,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # Without the token the action would fall back to an unauthenticated
-      # client and fail on its first write, with a less helpful error.
       - name: Check the Release Please token is set
         env:
           RELEASE_PLEASE_GITHUB_TOKEN: ${{ secrets.RELEASE_PLEASE_GITHUB_TOKEN }}
