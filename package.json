@@ -19,7 +19,7 @@
     "lint:fix": "eslint . --fix",
     "format:check": "prettier --check .",
     "format:fix": "prettier --write .",
-    "test": "node scripts/run-workspaces.mjs test"
+    "test": "node --test \"scripts/**/*.test.mjs\" && node scripts/run-workspaces.mjs test"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
