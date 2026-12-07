@@ -4,7 +4,7 @@ Source monorepo for Octopus Deploy's GitHub Actions
 
 ## Development
 
-Requires Node.js 24. Run `npm install` at the root. It installs every package's dependencies, and the shared devDependencies are hoisted to the root.
+Requires Node.js 24 (`.nvmrc`). Run `npm install` at the root. It installs every package's dependencies, and the shared devDependencies are hoisted to the root.
 
 | Script                               | Does                                                                     |
 | ------------------------------------ | ------------------------------------------------------------------------ |
