@@ -14,8 +14,11 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels its earlier run. Every other run gets its own group:
+# in a shared group, a newly queued run cancels the one still pending, which
+# would skip a push to main or a nightly run.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -52,10 +55,11 @@ jobs:
         run: npm run build
 
       # Consumers run the committed dist/index.js, so it must match the source.
-      # git status also catches a dist/ that was never committed.
+      # git status also catches a dist/ that was never committed. The pathspec
+      # needs :(glob) and /**: a plain packages/*/dist matches no file inside it.
       - name: Check dist is up to date
         run: |
-          changes="$(git status --porcelain -- 'packages/*/dist')"
+          changes="$(git status --porcelain -- ':(glob)packages/*/dist/**')"
           if [ -n "$changes" ]; then
             echo "$changes"
             echo "::error::dist/ is out of date. Run npm run build and commit the result."
