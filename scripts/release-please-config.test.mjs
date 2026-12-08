@@ -25,6 +25,10 @@ const configured = Object.entries(config.packages);
 describe('release-please-config.json', () => {
   it('opens a release PR for each package, and tags releases <package>-vX.Y.Z', () => {
     assert.equal(config['separate-pull-requests'], true);
+    // Every release PR changes the manifest, so once one merges the others
+    // conflict. Without this, Release Please only updates a release PR when
+    // its release notes change, and leaves the conflict in place.
+    assert.equal(config['always-update'], true);
     assert.equal(config['include-component-in-tag'], true);
     assert.equal(config['include-v-in-tag'], true);
     assert.equal(config['tag-separator'], '-');
