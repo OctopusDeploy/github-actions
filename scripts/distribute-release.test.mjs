@@ -158,9 +158,46 @@ describe('distribute-release.sh', () => {
    * @param {string[]} args
    */
   const git = (cwd, ...args) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim();
-  /** @param {string} ref */
-  const remoteRef = (ref) => git(remote, 'rev-parse', `${ref}^{commit}`);
-  const remoteRefs = () => git(remote, 'show-ref');
+  /**
+   * @param {string} ref
+   * @param {string} [repo]
+   */
+  const remoteRef = (ref, repo = remote) => git(repo, 'rev-parse', `${ref}^{commit}`);
+  const remoteRefs = (repo = remote) => git(repo, 'show-ref');
+
+  /**
+   * Creates an old repository: its source, with releases tagged as the old workflows did.
+   * @param {string} name
+   * @param {{ workflows?: boolean, removeWorkflows?: boolean }} [options] whether its
+   *   releases have .github/workflows/, and whether a later commit on main removes it
+   */
+  function oldRepository(name, { workflows = false, removeWorkflows = false } = {}) {
+    const repo = join(dir, `${name}.git`);
+    git(dir, 'init', '--quiet', '--bare', '--initial-branch=main', repo);
+    const seed = join(dir, `${name}-seed`);
+    git(dir, 'clone', '--quiet', repo, seed);
+    mkdirSync(join(seed, 'src'));
+    if (workflows) mkdirSync(join(seed, '.github', 'workflows'), { recursive: true });
+    for (const [version, tags] of /** @type {const} */ ([
+      ['3.2.0', ['v3.2', 'v3']],
+      ['4.0.8', ['v4.0', 'v4']],
+    ])) {
+      writeFileSync(join(seed, 'src', 'index.ts'), `// ${version}\n`);
+      writeFileSync(join(seed, 'package.json'), `{ "version": "${version}" }\n`);
+      if (workflows) writeFileSync(join(seed, '.github', 'workflows', 'test.yml'), `# ${version}\n`);
+      git(seed, 'add', '-A');
+      git(seed, 'commit', '--quiet', '-m', `chore: release ${version}`);
+      git(seed, 'tag', `v${version}`);
+      for (const tag of tags) git(seed, 'tag', '-f', '-a', tag, '-m', tag);
+    }
+    if (removeWorkflows) {
+      rmSync(join(seed, '.github'), { recursive: true });
+      git(seed, 'add', '-A');
+      git(seed, 'commit', '--quiet', '-m', 'ci: remove the workflows');
+    }
+    git(seed, 'push', '--quiet', 'origin', 'main', '--tags');
+    return repo;
+  }
 
   /**
    * Writes the monorepo at a release, with demo's files.
@@ -189,10 +226,11 @@ describe('distribute-release.sh', () => {
    * Clones the distribution repository and runs the script for one release.
    * @param {string} version
    * @param {string} sourceDir
+   * @param {string} [repo]
    */
-  function distribute(version, sourceDir) {
+  function distribute(version, sourceDir, repo = remote) {
     const clone = join(dir, `distribution-${(runs += 1)}`);
-    git(dir, 'clone', '--quiet', remote, clone);
+    git(dir, 'clone', '--quiet', repo, clone);
     const output = join(dir, `output-${runs}`);
     writeFileSync(output, '');
     const result = spawnSync('bash', [script, sourceDir, clone, 'demo', version], {
@@ -204,25 +242,7 @@ describe('distribute-release.sh', () => {
 
   before(() => {
     dir = mkdtempSync(join(tmpdir(), 'distribute-release-'));
-    remote = join(dir, 'remote.git');
-    git(dir, 'init', '--quiet', '--bare', '--initial-branch=main', remote);
-
-    // The old repository: its source, with releases tagged as the old workflows did.
-    const seed = join(dir, 'seed');
-    git(dir, 'clone', '--quiet', remote, seed);
-    mkdirSync(join(seed, 'src'));
-    for (const [version, tags] of /** @type {const} */ ([
-      ['3.2.0', ['v3.2', 'v3']],
-      ['4.0.8', ['v4.0', 'v4']],
-    ])) {
-      writeFileSync(join(seed, 'src', 'index.ts'), `// ${version}\n`);
-      writeFileSync(join(seed, 'package.json'), `{ "version": "${version}" }\n`);
-      git(seed, 'add', '-A');
-      git(seed, 'commit', '--quiet', '-m', `chore: release ${version}`);
-      git(seed, 'tag', `v${version}`);
-      for (const tag of tags) git(seed, 'tag', '-f', '-a', tag, '-m', tag);
-    }
-    git(seed, 'push', '--quiet', 'origin', 'main', '--tags');
+    remote = oldRepository('remote');
   });
 
   after(() => rmSync(dir, { recursive: true, force: true }));
@@ -307,5 +327,49 @@ describe('distribute-release.sh', () => {
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /CHANGELOG\.md doesn't exist/);
     assert.equal(remoteRefs(), before);
+  });
+
+  // The App can't change workflow files, so no commit it pushes may delete them.
+  describe('with the old .github/workflows/', () => {
+    /** @type {string} */
+    let removed;
+    /** @type {string} */
+    let kept;
+
+    before(() => {
+      removed = oldRepository('workflows-removed', { workflows: true, removeWorkflows: true });
+      kept = oldRepository('workflows-kept', { workflows: true });
+    });
+
+    it('publishes the first release once a PR has removed them from the default branch', () => {
+      const oldMain = remoteRef('main', removed);
+      const result = distribute('4.1.0', source('4.1.0'), removed);
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(git(removed, 'rev-parse', 'main^'), oldMain);
+    });
+
+    it('builds a backport on the default branch when the release before it still has them', () => {
+      const main = remoteRef('main', removed);
+      const v4 = remoteRef('v4', removed);
+
+      const result = distribute('4.0.9', source('4.0.9'), removed);
+      assert.equal(result.status, 0, result.stderr);
+
+      const backport = remoteRef('v4.0.9', removed);
+      assert.equal(git(removed, 'rev-parse', `${backport}^`), main);
+      assert.equal(git(removed, 'diff', '--name-only', main, backport, '--', '.github'), '');
+      assert.equal(git(removed, 'show', `${backport}:dist/index.js`), "console.log('4.0.9');");
+      assert.equal(remoteRef('v4.0', removed), backport);
+      assert.equal(remoteRef('v4', removed), v4);
+      assert.equal(remoteRef('main', removed), main);
+    });
+
+    it('pushes nothing while the default branch still has them', () => {
+      const before = remoteRefs(kept);
+      const result = distribute('4.1.0', source('4.1.0'), kept);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /main still has \.github\/workflows\//);
+      assert.equal(remoteRefs(kept), before);
+    });
   });
 });

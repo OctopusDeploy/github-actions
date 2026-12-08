@@ -12,7 +12,8 @@
 # It replaces the files with exactly action.yml, README.md, CHANGELOG.md,
 # LICENSE and dist/, without the README's # x-release-please-major comments,
 # and commits them as "Release vX.Y.Z". The latest release goes on the default
-# branch. An older one, a backport, follows the release before it and is only
+# branch. An older one, a backport, follows the release before it, or the
+# default branch if that release still has the old workflows, and is only
 # reachable from its tags. Then it creates vX.Y.Z and moves vX.Y and vX if this
 # is the highest release in their line. One atomic push does all of it.
 #
@@ -64,6 +65,19 @@ elif [ "$latest" = true ] || [ -z "$previous" ]; then
   base=$branch_head
 else
   base=$(git_dist rev-parse "refs/tags/$previous^{commit}")
+fi
+
+# The App can't change workflow files, so its commit can't delete them either.
+# They're removed from the default branch with a PR before the first release,
+# but tags made before the monorepo still have them. A backport from one of
+# those builds on the default branch instead. Only the commit's parent changes.
+has_workflows() { [ -n "$(git_dist ls-tree --name-only "$1" -- .github/workflows)" ]; }
+if [ -z "$existing" ]; then
+  if [ "$base" != "$branch_head" ] && has_workflows "$base"; then
+    base=$branch_head
+  fi
+  ! has_workflows "$base" \
+    || die "$branch still has .github/workflows/, and the App can't delete workflow files. Remove them from $branch with a PR first."
 fi
 
 for file in action.yml README.md CHANGELOG.md dist/index.js; do

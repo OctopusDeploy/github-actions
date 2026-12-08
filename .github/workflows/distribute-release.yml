@@ -126,10 +126,7 @@ jobs:
           node-version-file: tools/.nvmrc
 
       # The App can write to the 13 distribution repositories and nothing else.
-      # This token is limited to the one repository, its contents and its
-      # workflow files. GitHub rejects a push that changes .github/workflows/
-      # without the workflows permission, and the first release, and any
-      # backport from a tag made before the monorepo, deletes those files.
+      # This token is limited to the one repository and to contents.
       - name: Get a token for the distribution repository
         id: app-token
         uses: actions/create-github-app-token@v3.4.0
@@ -139,7 +136,6 @@ jobs:
           owner: ${{ github.repository_owner }}
           repositories: ${{ needs.parse.outputs.package }}
           permission-contents: write
-          permission-workflows: write
 
       - name: Check out the distribution repository
         uses: actions/checkout@v6.1.0
