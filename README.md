@@ -68,3 +68,14 @@ A package whose tests need a server declares it in its `package.json`, and can d
 - The server is at `OCTOPUS_TEST_URL`, with the admin API key in `OCTOPUS_TEST_API_KEY`.
 - The server image tag comes from the `OCTOPUS_SERVER_TAG` repository variable, `latest` by default.
 - SQL Server and Octopus Server run as service containers. They need the `DB_IMAGE_SA_PASSWORD`, `OD_IMAGE_ADMIN_API_KEY` and `OCTOPUS_SERVER_BASE64_LICENSE` secrets, the same names as in the old repositories.
+
+## Releases
+
+`.github/workflows/release-please.yml` runs [Release Please](https://github.com/googleapis/release-please) on every push to `main`, in manifest mode. `release-please-config.json` lists the packages and `.release-please-manifest.json` holds each one's current version.
+
+- Each package gets its own release PR, so one Action's release doesn't wait for another's. Tags are `<package>-vX.Y.Z`, the format `import-package.sh` gives the imported tags, so Release Please finds each package's last release.
+- Only Action packages are listed. A shared package such as `test-fixtures` is never released. `convert-package.sh` registers a package when it converts it, and `scripts/release-please-config.test.mjs` fails if an Action is missing or anything else is listed.
+- Each package's `README.md` is in its `extra-files`, and each of its own `uses: OctopusDeploy/<package>@vN` lines ends with `# x-release-please-major`. Release Please updates the major on those lines in the release PR. The comment has to be on the line itself: a block annotation would change every number in it. It can't go on any other line, such as `@v4.0.8` or another Action's `uses:`, because Release Please would change the wrong number, and the test fails if it does.
+- The workflow uses the `RELEASE_PLEASE_GITHUB_TOKEN` secret rather than `GITHUB_TOKEN`, because GitHub doesn't start workflows for PRs and releases that `GITHUB_TOKEN` creates. Release PRs need `test.yml` to pass like any other PR.
+- A release PR's title comes from Release Please, `chore(main): release <package> X.Y.Z`. The version bump comes from the Conventional Commit titles of the PRs merged since the last release that change files under `packages/<package>/`.
+- It doesn't use the `node-workspace` plugin. A release PR bumps the version in the package's `package.json` but not in the root `package-lock.json`. `npm ci` accepts that, and the next `npm install` updates the lockfile. By default the plugin merges every package's release PR into one. Even without that, its lockfile change would make every package affected, so each release PR would test all of them.

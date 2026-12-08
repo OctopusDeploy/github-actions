@@ -1,0 +1,30 @@
+name: Release Please
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never cancel a run part way through a release. A waiting run can replace an
+# older waiting one, because each run reads the latest main.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    name: Release Please
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      # The dedicated token, not GITHUB_TOKEN: GitHub doesn't start workflows
+      # for PRs and releases that GITHUB_TOKEN creates. Release PRs need
+      # test.yml to pass, and a published release starts distribute-release.yml.
+      - name: Create releases and update release PRs
+        uses: googleapis/release-please-action@v5.0.0
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_GITHUB_TOKEN }}
