@@ -24,6 +24,11 @@ const IMPORT_DIR = 'imported';
 const PACKAGES_DIR = 'packages';
 const RELEASE_PLEASE_CONFIG = 'release-please-config.json';
 const RELEASE_PLEASE_MANIFEST = '.release-please-manifest.json';
+// README images live once, in the monorepo's assets/. A distribution
+// repository only has the distributed files, so a README can't load an image
+// from its own repository.
+const ASSETS_DIR = 'assets';
+const ASSETS_URL = 'https://github.com/OctopusDeploy/github-actions/raw/main/assets';
 
 // devDependencies the monorepo root replaces: the old build, lint, format and
 // Jest toolchain. Everything else is hoisted, so a devDependency nobody
@@ -166,6 +171,7 @@ const TYPE_ONLY_IMPORT = /\b(?:import|export)\s+type\b[^;'"]*?\bfrom\s*(['"])[^'
  *   readmeLinks: Finding[],
  *   readmeUses: Finding[],
  *   annotated: number,
+ *   images: number,
  *   integrationFiles: string[],
  *   workflowTests: { file: string, steps: number }[],
  *   overrides: string | null,
@@ -311,6 +317,7 @@ function apply(name, movesFile, deletesFile, notesFile) {
     readmeLinks: [],
     readmeUses: [],
     annotated: 0,
+    images: 0,
     integrationFiles: [],
     workflowTests: [],
     overrides: oldManifest.overrides === undefined ? null : JSON.stringify(oldManifest.overrides),
@@ -748,7 +755,8 @@ function registerReleasePlease(name, targetDir, notes) {
 
 /**
  * Marks each of the README's own `uses: OctopusDeploy/<package>@vN` lines for
- * Release Please, and reports links to files the conversion deletes.
+ * Release Please, points its images at the monorepo's assets/, and reports
+ * links to files the conversion deletes.
  * @param {string} name
  * @param {string} targetDir
  * @param {Map<string, string>} moves
@@ -764,6 +772,7 @@ function annotateReadme(name, targetDir, moves, deletes, notes) {
   const lines = readFileSync(path, 'utf8').split('\n');
 
   const annotated = lines.map((line, index) => {
+    line = rewriteImages(line, index, notes);
     if (line.includes('x-release-please-')) return line;
     if (own.test(line)) {
       notes.annotated += 1;
@@ -776,6 +785,7 @@ function annotateReadme(name, targetDir, moves, deletes, notes) {
   });
   writeFileSync(path, annotated.join('\n'));
   console.log(`  README.md         ${notes.annotated} line(s) marked # x-release-please-major`);
+  console.log(`  README.md         ${notes.images} image(s) pointed at ${ASSETS_URL}`);
 
   // Links to files beside the README, which the conversion deletes or moves.
   annotated.forEach((line, index) => {
@@ -793,6 +803,33 @@ function annotateReadme(name, targetDir, moves, deletes, notes) {
         });
       }
     }
+  });
+}
+
+/**
+ * Points an image in assets/, in any OctopusDeploy repository or beside the
+ * README, at the monorepo's copy. One the monorepo doesn't have is reported.
+ * @param {string} line
+ * @param {number} index
+ * @param {Notes} notes
+ */
+function rewriteImages(line, index, notes) {
+  const image =
+    /(?<=\]\(|src=")(?:https:\/\/github\.com\/OctopusDeploy\/[\w.-]+\/(?:raw|blob)\/[\w.-]+\/|https:\/\/raw\.githubusercontent\.com\/OctopusDeploy\/[\w.-]+\/[\w.-]+\/|\.\/)?assets\/([\w.-]+)(?:\?raw=true)?(?=[)"])/g;
+  return line.replace(image, (url, file) => {
+    if (!existsSync(`${ASSETS_DIR}/${file}`)) {
+      // One beside the README is reported as deleted, with the other links.
+      if (!url.startsWith('https:')) return url;
+      notes.readmeLinks.push({
+        file: 'README.md',
+        line: index + 1,
+        text: url,
+        why: `not in the monorepo's \`${ASSETS_DIR}/\``,
+      });
+      return url;
+    }
+    notes.images += 1;
+    return `${ASSETS_URL}/${file}`;
   });
 }
 

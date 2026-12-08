@@ -106,7 +106,8 @@ readonly DELETE_FILES=(
 
 # Deleted with everything in them. dist/ is the old ncc or esbuild output, and
 # is rebuilt from source. .github/ holds the old workflows, which the monorepo's
-# replace. assets/ holds the README image, which every README loads by URL.
+# replace. assets/ holds the README image: the monorepo keeps one copy in its
+# own assets/, and the README is pointed at that.
 readonly DELETE_DIRS=(
   .github
   .vscode
