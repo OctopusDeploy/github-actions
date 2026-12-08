@@ -125,3 +125,12 @@ runs:
 - The `Block tag creation` ruleset stops anyone creating, moving or deleting a tag in this repository, except `team-github-bot`, the account Release Please creates releases as. So every release tag is one Release Please made on `main`.
 - Running it again for the same release changes nothing, or finishes what an earlier run didn't. It fails if `vX.Y.Z` already exists with other files: release a new version instead.
 - One run at a time per distribution repository. If a third release for the same repository is waiting, it replaces the second, and the second has to be run again by hand.
+
+## Dependencies
+
+[Renovate](https://docs.renovatebot.com/) runs nightly at 3am Brisbane time, and on demand, through `.github/workflows/renovate.yml`. That and `.github/workflows/renovate-approve.yml` only call the team's shared workflows in [`OctopusDeploy/team-bmbb-renovate-config`](https://github.com/OctopusDeploy/team-bmbb-renovate-config), which also holds the dependency policy: the 2-day minimum release age, grouping and which updates auto-merge. Change the policy there, not here.
+
+- `renovate-config.js` extends the shared `github-action.json5` preset. Anything only this repository needs goes in `renovate-config.js`.
+- Renovate updates a dependency in every `package.json` that uses it in one PR. Updates to a package's `dependencies` are `fix(deps):`, so Release Please then opens a release PR for each package it changed. Root devDependency and workflow updates are `chore(deps):` and don't release anything.
+- After each npm update, Renovate runs `npm ci --ignore-scripts && npm run build` in the PR. The root `build` script builds every package, so the PR commits every changed `dist/index.js` and passes the `static` job's `dist/` check. Presets can't allow commands, so `allowedCommands` in `renovate-config.js` allows exactly that command. If the preset's command changes, update `allowedCommands` to match, or Renovate PRs fail.
+- Renovate runs as `team-github-bot` with the `RENOVATE_GITHUB_TOKEN` secret. `renovate-approve.yml` approves the PRs Renovate opted in to auto-merge, and withdraws the approval if anyone else pushes. Set the `RENOVATE_AUTOMERGE_PAUSED` organisation variable to `true` to stop new approvals, as described in the shared repository's README.

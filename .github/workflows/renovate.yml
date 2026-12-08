@@ -1,0 +1,19 @@
+# Runs the team's shared Renovate workflow against this repository, with the config in renovate-config.js.
+name: Renovate
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+      timezone: Australia/Brisbane
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  renovate:
+    uses: OctopusDeploy/team-bmbb-renovate-config/.github/workflows/renovate.yml@main
+    permissions:
+      contents: read
+    secrets:
+      RENOVATE_GITHUB_TOKEN: ${{ secrets.RENOVATE_GITHUB_TOKEN }}
