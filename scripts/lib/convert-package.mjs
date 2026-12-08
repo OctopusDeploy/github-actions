@@ -906,10 +906,19 @@ function todo(name, notesFile, todoFile, buildLog) {
   }
   for (const { file, steps } of notes.workflowTests) {
     tests.push(
-      `Port the workflow test in the old repository's \`${file}\` (${steps} step(s) with \`uses: ./\`), using \`uses: ./packages/${name}\`.`,
+      `Port the workflow test in the old repository's \`${file}\` (${steps} step(s) with \`uses: ./\`) to \`packages/${name}/workflow-test/action.yml\`: a composite action that declares a \`fixtures\` input, with each \`uses: ./packages/${name}\` on its own line.`,
     );
   }
-  if (notes.workflowTests.length === 0) tests.push('Add a placeholder workflow test: the old repository had none.');
+  if (notes.workflowTests.length > 0) {
+    tests.push(
+      `Run \`npm run smoke-tests:generate\`, and commit \`packages/${name}/smoke-test/action.yml\` and the \`.github/actions/\` dispatchers it updates.`,
+      `Add \`smoke-test/action.yml\` to \`packages/${name}\`'s \`extra-files\` in \`release-please-config.json\`, so a release that bumps the major updates it.`,
+    );
+  } else {
+    tests.push(
+      "The old repository had no workflow test, so there's nothing to port. Don't add a placeholder: CI skips a package without one. List it on the test-gap ticket below.",
+    );
+  }
   tests.push('Raise or update the Linear ticket for the missing test levels (step 12).');
   section('Tests', tests);
 
