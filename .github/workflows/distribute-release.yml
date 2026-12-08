@@ -1,0 +1,192 @@
+name: Distribute Release
+
+# Publishes a monorepo release to its distribution repository,
+# OctopusDeploy/<package>, which is what `uses: OctopusDeploy/<package>@vN`
+# runs. The git work is in scripts/distribute-release.sh.
+
+on:
+  release:
+    types:
+      - published
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: The monorepo release to distribute, such as await-task-action-v4.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  parse:
+    name: Parse the release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      package: ${{ steps.parse.outputs.package }}
+      version: ${{ steps.parse.outputs.version }}
+      major: ${{ steps.parse.outputs.major }}
+    steps:
+      # The scripts come from the workflow's own commit, and only the package
+      # from the release. A manual re-run of an older release then uses the
+      # current scripts, which match this workflow.
+      - name: Check out the scripts
+        uses: actions/checkout@v6.1.0
+        with:
+          path: tools
+          persist-credentials: false
+
+      - name: Check out the release
+        uses: actions/checkout@v6.1.0
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: source
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6.5.0
+        with:
+          node-version-file: tools/.nvmrc
+
+      - name: Parse the release tag
+        id: parse
+        run: node tools/scripts/distribute-release.mjs parse "$TAG" source
+
+      # Only code that's on the default branch went through a PR and a green
+      # build, so only that can reach a distribution repository. A manual run
+      # has to start from the default branch too, so it runs reviewed scripts.
+      - name: Check the release is on the default branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "::error::Run this workflow from $DEFAULT_BRANCH, not $GITHUB_REF_NAME."
+            exit 1
+          fi
+          commit=$(git -C source rev-parse HEAD)
+          status=$(gh api "repos/$GITHUB_REPOSITORY/compare/$DEFAULT_BRANCH...$commit" --jq .status)
+          case "$status" in
+            identical | behind) ;;
+            *)
+              echo "::error::$TAG points at $commit, which isn't on $DEFAULT_BRANCH (compare status: $status)."
+              exit 1
+              ;;
+          esac
+
+      # A manual run can name any tag. Only a published release has notes to copy.
+      - name: Check the release is published
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          draft=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft --jq .isDraft) || draft=missing
+          if [ "$draft" != false ]; then
+            echo "::error::$TAG isn't a published release in $GITHUB_REPOSITORY."
+            exit 1
+          fi
+
+  distribute:
+    name: Distribute ${{ needs.parse.outputs.package }} v${{ needs.parse.outputs.version }}
+    needs: parse
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The App's key is a secret of this environment, which only main and
+    # *-v* tags can use, so a workflow changed on another branch can't read it.
+    environment: Distribution
+    # One at a time per distribution repository, so two releases can't race to
+    # move the same tags. A third release waiting for the same repository
+    # replaces the second: run this workflow again for that one by hand.
+    concurrency:
+      group: ${{ github.workflow }}-${{ needs.parse.outputs.package }}
+      cancel-in-progress: false
+    env:
+      PACKAGE: ${{ needs.parse.outputs.package }}
+      VERSION: ${{ needs.parse.outputs.version }}
+    steps:
+      - name: Check out the scripts
+        uses: actions/checkout@v6.1.0
+        with:
+          path: tools
+          persist-credentials: false
+
+      - name: Check out the release
+        uses: actions/checkout@v6.1.0
+        with:
+          ref: refs/tags/${{ env.TAG }}
+          path: source
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6.5.0
+        with:
+          node-version-file: tools/.nvmrc
+
+      # The App can write to the 13 distribution repositories and nothing else.
+      # This token is limited to the one repository and to contents.
+      - name: Get a token for the distribution repository
+        id: app-token
+        uses: actions/create-github-app-token@v3.4.0
+        with:
+          client-id: ${{ vars.ACTIONS_DISTRIBUTION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.ACTIONS_DISTRIBUTION_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ needs.parse.outputs.package }}
+          permission-contents: write
+
+      - name: Check out the distribution repository
+        uses: actions/checkout@v6.1.0
+        with:
+          repository: ${{ github.repository_owner }}/${{ needs.parse.outputs.package }}
+          token: ${{ steps.app-token.outputs.token }}
+          path: distribution
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Commit as the App
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          user_id=$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)
+          git -C distribution config user.name "${APP_SLUG}[bot]"
+          git -C distribution config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+
+      - name: Publish the files and tags
+        id: publish
+        run: tools/scripts/distribute-release.sh source distribution "$PACKAGE" "$VERSION"
+
+      # A full release, never a pre-release, marked latest only if it's the
+      # highest version in the repository.
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          MONOREPO_TOKEN: ${{ github.token }}
+          LATEST: ${{ steps.publish.outputs.latest }}
+        run: |
+          release="v$VERSION"
+          repo="$GITHUB_REPOSITORY_OWNER/$PACKAGE"
+          {
+            GH_TOKEN=$MONOREPO_TOKEN gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json body --jq .body
+            printf '\nReleased from [%s](%s/%s/releases/tag/%s).\n' \
+              "$GITHUB_REPOSITORY" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$TAG"
+          } >release-notes.md
+          if gh release view "$release" --repo "$repo" >/dev/null 2>&1; then
+            gh release edit "$release" --repo "$repo" --title "$release" --notes-file release-notes.md \
+              --draft=false --prerelease=false --latest="$LATEST"
+          else
+            gh release create "$release" --repo "$repo" --verify-tag --title "$release" --notes-file release-notes.md --latest="$LATEST"
+          fi
+
+  smoke-test:
+    name: Smoke test
+    needs: [parse, distribute]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/smoke-test.yml
+    with:
+      package: ${{ needs.parse.outputs.package }}
+      major: ${{ needs.parse.outputs.major }}
