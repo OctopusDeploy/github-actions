@@ -24,8 +24,9 @@
 #
 # The monorepo's tag ruleset stops most people creating tags, so that every
 # release tag comes from Release Please. The import pushes the old release
-# tags, so it must be run by someone who can bypass that ruleset, such as a
-# repository admin. The script checks this before it does any work.
+# tags, so add yourself as a bypass in the "Restrict tag operations" ruleset
+# before a real run, and remove yourself once the import PR is open. The
+# script checks you can bypass it before it does any work.
 
 set -euo pipefail
 
@@ -264,7 +265,8 @@ Delete them first."
   if [ -n "$blocking" ]; then
     message="You can't create tags in $monorepo, so the import's release tags can't be pushed. These rulesets block it, and you can't bypass them:
 $(printf '%s\n' "$blocking" | indent)
-Ask someone who can bypass them, such as a repository admin, to run the import."
+Add yourself as a bypass in each of them, run the import again, and remove yourself once the import PR is open:
+    https://github.com/$monorepo/settings/rules"
     if $dry_run; then
       warn "$message"
       warn "A real run would stop here. The dry run carries on."
@@ -523,7 +525,8 @@ MSG
   ok "$pr_url"
 
   info ""
-  info "${BOLD}Next:${RESET} merge it with merge-import, not the merge button. Then release the import lock in the team Slack channel."
+  info "${BOLD}Next:${RESET} remove yourself as a bypass in the tag ruleset: https://github.com/$monorepo/settings/rules"
+  info "Then merge it with merge-import, not the merge button, and release the import lock in the team Slack channel."
 }
 
 main "$@"
