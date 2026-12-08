@@ -1,4 +1,4 @@
-name: Smoke test
+name: Smoke Test
 
 # A placeholder, so distribute-release.yml can call it. BMBB-1596 replaces the
 # job with the generated workflow tests against OctopusDeploy/<package>@v<major>,

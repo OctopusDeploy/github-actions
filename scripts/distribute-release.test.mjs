@@ -348,20 +348,24 @@ describe('distribute-release.sh', () => {
       assert.equal(git(removed, 'rev-parse', 'main^'), oldMain);
     });
 
-    it('builds a backport on the default branch when the release before it still has them', () => {
-      const main = remoteRef('main', removed);
-      const v4 = remoteRef('v4', removed);
-
+    it('refuses a backport onto a release from before the monorepo, which still has them', () => {
+      const before = remoteRefs(removed);
       const result = distribute('4.0.9', source('4.0.9'), removed);
-      assert.equal(result.status, 0, result.stderr);
+      assert.notEqual(result.status, 0);
+      assert.match(result.stderr, /v4\.0\.9 is a backport onto v4\.0\.8, which is from before the monorepo/);
+      assert.equal(remoteRefs(removed), before);
+    });
 
-      const backport = remoteRef('v4.0.9', removed);
-      assert.equal(git(removed, 'rev-parse', `${backport}^`), main);
-      assert.equal(git(removed, 'diff', '--name-only', main, backport, '--', '.github'), '');
-      assert.equal(git(removed, 'show', `${backport}:dist/index.js`), "console.log('4.0.9');");
-      assert.equal(remoteRef('v4.0', removed), backport);
-      assert.equal(remoteRef('v4', removed), v4);
-      assert.equal(remoteRef('main', removed), main);
+    it('publishes a backport onto a release from the monorepo', () => {
+      const v410 = remoteRef('v4.1.0', removed);
+      assert.equal(distribute('4.2.0', source('4.2.0'), removed).status, 0);
+
+      const result = distribute('4.1.1', source('4.1.1'), removed);
+      assert.equal(result.status, 0, result.stderr);
+      const backport = remoteRef('v4.1.1', removed);
+      assert.equal(git(removed, 'rev-parse', `${backport}^`), v410);
+      assert.equal(remoteRef('v4.1', removed), backport);
+      assert.notEqual(remoteRef('main', removed), backport);
     });
 
     it('pushes nothing while the default branch still has them', () => {

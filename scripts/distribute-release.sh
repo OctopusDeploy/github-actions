@@ -12,9 +12,9 @@
 # It replaces the files with exactly action.yml, README.md, CHANGELOG.md,
 # LICENSE and dist/, without the README's # x-release-please-major comments,
 # and commits them as "Release vX.Y.Z". The latest release goes on the default
-# branch. An older one, a backport, follows the release before it, or the
-# default branch if that release still has the old workflows, and is only
-# reachable from its tags. Then it creates vX.Y.Z and moves vX.Y and vX if this
+# branch. An older one, a backport, follows the release before it and is only
+# reachable from its tags. A backport onto a release from before the monorepo
+# fails, because that release still has the old workflows. Then it creates vX.Y.Z and moves vX.Y and vX if this
 # is the highest release in their line. One atomic push does all of it.
 #
 # Run it again for the same release and it changes nothing, or finishes what
@@ -69,15 +69,12 @@ fi
 
 # The App can't change workflow files, so its commit can't delete them either.
 # They're removed from the default branch with a PR before the first release,
-# but tags made before the monorepo still have them. A backport from one of
-# those builds on the default branch instead. Only the commit's parent changes.
-has_workflows() { [ -n "$(git_dist ls-tree --name-only "$1" -- .github/workflows)" ]; }
-if [ -z "$existing" ]; then
-  if [ "$base" != "$branch_head" ] && has_workflows "$base"; then
-    base=$branch_head
-  fi
-  ! has_workflows "$base" \
+# but tags made before the monorepo still have them, so a backport onto one of
+# those can't be distributed. None of the old repositories has ever needed one.
+if [ -z "$existing" ] && [ -n "$(git_dist ls-tree --name-only "$base" -- .github/workflows)" ]; then
+  [ "$base" != "$branch_head" ] \
     || die "$branch still has .github/workflows/, and the App can't delete workflow files. Remove them from $branch with a PR first."
+  die "$tag is a backport onto $previous, which is from before the monorepo and still has .github/workflows/. The App can't delete workflow files, so it can't be distributed."
 fi
 
 for file in action.yml README.md CHANGELOG.md dist/index.js; do

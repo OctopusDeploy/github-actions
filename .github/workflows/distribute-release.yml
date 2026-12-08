@@ -1,4 +1,4 @@
-name: Distribute release
+name: Distribute Release
 
 # Publishes a monorepo release to its distribution repository,
 # OctopusDeploy/<package>, which is what `uses: OctopusDeploy/<package>@vN`
