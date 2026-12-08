@@ -69,6 +69,38 @@ A package whose tests need a server declares it in its `package.json`, and can d
 - The server image tag comes from the `OCTOPUS_SERVER_TAG` repository variable, `latest` by default.
 - SQL Server and Octopus Server run as service containers. They need the `DB_IMAGE_SA_PASSWORD`, `OD_IMAGE_ADMIN_API_KEY` and `OCTOPUS_SERVER_BASE64_LICENSE` secrets, the same names as in the old repositories.
 
+### Workflow tests and smoke tests
+
+A package's workflow test is a composite action, `packages/<package>/workflow-test/action.yml`, whose steps run the package as built in this checkout with `uses: ./packages/<package>`. `local-tests` and `server-tests` run it after the integration tests, even if they failed. It gets the fixtures as JSON in its `fixtures` input, which it must declare even if it doesn't use them, and the server's URL and API key in the same environment variables as the integration tests:
+
+```yaml
+name: Workflow test
+description: Runs await-task-action against the fixtures
+inputs:
+  fixtures:
+    description: The fixtures from setup-fixtures, as JSON
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: ./packages/await-task-action
+      env:
+        OCTOPUS_URL: ${{ env.OCTOPUS_TEST_URL }}
+        OCTOPUS_API_KEY: ${{ env.OCTOPUS_TEST_API_KEY }}
+      with:
+        server_task_id: ${{ fromJSON(inputs.fixtures).server_task_id }}
+```
+
+`npm run smoke-tests:generate` (`scripts/generate-smoke-tests.mjs`) writes its smoke test, `packages/<package>/smoke-test/action.yml`. It's a copy with each `uses: ./packages/<package>` rewritten to `uses: OctopusDeploy/<package>@v<major>`, what consumers run, for the major in the package's `package.json`. Commit the generated files: the `static` job fails if `npm run smoke-tests:check` finds them out of date.
+
+- Put `uses: ./packages/<package>` on its own line, with nothing after it. The generator stops on a line it can't rewrite, and on a workflow test that never uses the package.
+- Each rewritten line ends with `# x-release-please-major`, and `smoke-test/action.yml` must be in the package's `extra-files`, so a release PR that bumps the major updates it. `scripts/release-please-config.test.mjs` fails if it's missing.
+- Another of our Actions, such as `uses: ./packages/install-octopus-cli-action`, stays a local path, so a smoke test only checks the one published Action.
+- `uses:` can't be an expression, so the workflows can't name a package's test from their matrix. They call a dispatcher instead, which the generator also writes, with a step for each package: `.github/actions/workflow-test` and `.github/actions/smoke-test`.
+- A package can have no workflow test yet, as a missing test level. `local-tests` and `server-tests` skip it with a notice, and its smoke test after a distribution tests nothing and warns.
+
+`.github/workflows/smoke-test.yml` runs the smoke tests, with the same Octopus Server and fixtures as `server-tests` for a package that needs one. `distribute-release.yml` calls it after each distribution. It also runs nightly at 6am Brisbane time (20:00 UTC) for every package, and on demand for one package or all of them. Smoke tests only cover each package's current major, so after a backport to an older major it tests nothing and warns.
+
 ## Releases
 
 `.github/workflows/release-please.yml` runs [Release Please](https://github.com/googleapis/release-please) on every push to `main`, in manifest mode. `release-please-config.json` lists the packages and `.release-please-manifest.json` holds each one's current version.

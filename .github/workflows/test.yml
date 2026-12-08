@@ -69,10 +69,11 @@ jobs:
             exit 1
           fi
 
-      # The script that generates the smoke tests and checks they are current
-      # comes with smoke-test.yml. Until then this step does nothing.
+      # smoke-test.yml runs the smoke tests generated from the workflow tests, and
+      # the dispatchers that test.yml and smoke-test.yml call. See
+      # scripts/generate-smoke-tests.mjs.
       - name: Check smoke tests are up to date
-        run: npm run --if-present smoke-tests:check
+        run: npm run smoke-tests:check
 
   changes:
     name: Detect affected packages
@@ -133,10 +134,19 @@ jobs:
         run: npm ci
 
       - name: Build
+        id: build
         run: npm run build -w "packages/$PACKAGE"
 
       - name: Run integration tests
         run: npm run --if-present test:integration -w "packages/$PACKAGE"
+
+      # packages/<package>/workflow-test/action.yml, which runs uses: ./packages/<package>.
+      # It runs even if the integration tests failed, so the run shows both results.
+      - name: Run the workflow test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        uses: ./.github/actions/workflow-test
+        with:
+          package: ${{ matrix.package }}
 
   server-tests:
     name: Server tests (${{ matrix.package }})
@@ -223,6 +233,14 @@ jobs:
         run: npm run --if-present test:integration -w "packages/$PACKAGE"
         env:
           OCTOPUS_TEST_FIXTURES: ${{ toJSON(steps.fixtures.outputs) }}
+
+      # It reads the fixtures itself, so it runs even if the integration tests failed.
+      - name: Run the workflow test
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
+        uses: ./.github/actions/workflow-test
+        with:
+          package: ${{ matrix.package }}
+          fixtures: ${{ toJSON(steps.fixtures.outputs) }}
 
       - name: Tear down fixtures
         if: always() && steps.fixtures.outcome != 'skipped'

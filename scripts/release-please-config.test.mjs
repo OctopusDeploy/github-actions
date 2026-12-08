@@ -74,6 +74,16 @@ describe('release-please-config.json', () => {
         assert.deepEqual(misplaced, [], `Only uses: OctopusDeploy/${name}@vN lines can have # x-release-please-major`);
       });
 
+      // The smoke test uses OctopusDeploy/<package>@vN, so a release PR that bumps
+      // the major has to update it, or the static job's check fails on that PR.
+      it('updates the generated smoke test, if there is one', () => {
+        if (!existsSync(join(root, path, 'smoke-test', 'action.yml'))) return;
+        assert.ok(
+          settings['extra-files']?.includes('smoke-test/action.yml'),
+          'smoke-test/action.yml is not in extra-files',
+        );
+      });
+
       it('has a version in the manifest', () => {
         assert.match(manifest[path] ?? '', /^\d+\.\d+\.\d+$/);
       });
