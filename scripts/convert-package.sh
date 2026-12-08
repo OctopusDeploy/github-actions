@@ -353,11 +353,12 @@ $(printf '%s\n' "$collisions" | indent)"
     node "$lib" todo "$package" "$notes" "$target_dir/TODO.md"
   fi
 
-  # The generated files only. The imported code was formatted in its own PR.
+  # The whole package, since the rewrites change imported files too, and the
+  # root files the conversion changes.
   if ! $dry_run; then
-    local generated=("$target_dir/package.json" "$target_dir/tsconfig.json" "$target_dir/vitest.config.mts" "$target_dir/TODO.md" package.json)
-    [ ! -f "$RELEASE_PLEASE_CONFIG" ] || generated+=("$RELEASE_PLEASE_CONFIG")
-    npx --no-install prettier --write --log-level warn "${generated[@]}" || warn "Prettier couldn't format the generated files."
+    local changed=("$target_dir" package.json)
+    [ ! -f "$RELEASE_PLEASE_CONFIG" ] || changed+=("$RELEASE_PLEASE_CONFIG")
+    npx --no-install prettier --write --log-level warn "${changed[@]}" || warn "Prettier couldn't format the changed files."
   fi
 
   # ---------------------------------------------------------------- done ----
