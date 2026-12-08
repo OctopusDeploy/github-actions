@@ -134,13 +134,16 @@ jobs:
         run: npm ci
 
       - name: Build
+        id: build
         run: npm run build -w "packages/$PACKAGE"
 
       - name: Run integration tests
         run: npm run --if-present test:integration -w "packages/$PACKAGE"
 
       # packages/<package>/workflow-test/action.yml, which runs uses: ./packages/<package>.
+      # It runs even if the integration tests failed, so the run shows both results.
       - name: Run the workflow test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: ./.github/actions/workflow-test
         with:
           package: ${{ matrix.package }}
@@ -231,7 +234,9 @@ jobs:
         env:
           OCTOPUS_TEST_FIXTURES: ${{ toJSON(steps.fixtures.outputs) }}
 
+      # It reads the fixtures itself, so it runs even if the integration tests failed.
       - name: Run the workflow test
+        if: ${{ !cancelled() && steps.fixtures.outcome == 'success' }}
         uses: ./.github/actions/workflow-test
         with:
           package: ${{ matrix.package }}

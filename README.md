@@ -71,7 +71,7 @@ A package whose tests need a server declares it in its `package.json`, and can d
 
 ### Workflow tests and smoke tests
 
-A package's workflow test is a composite action, `packages/<package>/workflow-test/action.yml`, whose steps run the package as built in this checkout with `uses: ./packages/<package>`. `local-tests` and `server-tests` run it after the integration tests. It gets the fixtures as JSON in its `fixtures` input, and the server's URL and API key in the same environment variables as the integration tests:
+A package's workflow test is a composite action, `packages/<package>/workflow-test/action.yml`, whose steps run the package as built in this checkout with `uses: ./packages/<package>`. `local-tests` and `server-tests` run it after the integration tests, even if they failed. It gets the fixtures as JSON in its `fixtures` input, which it must declare even if it doesn't use them, and the server's URL and API key in the same environment variables as the integration tests:
 
 ```yaml
 name: Workflow test
@@ -96,7 +96,8 @@ runs:
 - Put `uses: ./packages/<package>` on its own line, with nothing after it. The generator stops on a line it can't rewrite, and on a workflow test that never uses the package.
 - Each rewritten line ends with `# x-release-please-major`, and `smoke-test/action.yml` must be in the package's `extra-files`, so a release PR that bumps the major updates it. `scripts/release-please-config.test.mjs` fails if it's missing.
 - Another of our Actions, such as `uses: ./packages/install-octopus-cli-action`, stays a local path, so a smoke test only checks the one published Action.
-- `uses:` can't be an expression, so the workflows can't name a package's test from their matrix. They call a dispatcher instead, which the generator also writes, with a step for each package: `.github/actions/workflow-test` and `.github/actions/smoke-test`. Each fails for a package without a workflow test.
+- `uses:` can't be an expression, so the workflows can't name a package's test from their matrix. They call a dispatcher instead, which the generator also writes, with a step for each package: `.github/actions/workflow-test` and `.github/actions/smoke-test`.
+- A package can have no workflow test yet, as a missing test level. `local-tests` and `server-tests` skip it with a notice, and its smoke test after a distribution tests nothing and warns.
 
 `.github/workflows/smoke-test.yml` runs the smoke tests, with the same Octopus Server and fixtures as `server-tests` for a package that needs one. `distribute-release.yml` calls it after each distribution. It also runs nightly at 6am Brisbane time (20:00 UTC) for every package, and on demand for one package or all of them. Smoke tests only cover each package's current major, so after a backport to an older major it tests nothing and warns.
 

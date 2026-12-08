@@ -90,10 +90,17 @@ describe('dispatcher', () => {
     assert.match(generated, /await-task-action \| login\) ;;/);
   });
 
-  it('fails for every package when there are none', () => {
+  it('skips a package without a workflow test, which is a missing test level', () => {
     const generated = dispatcher('workflow-test', []);
     assert.doesNotMatch(generated, /^\s+uses:/m);
     assert.doesNotMatch(generated, /\) ;;/);
+    assert.match(generated, /::notice::\$PACKAGE has no workflow test, so it's skipped/);
+    assert.doesNotMatch(generated, /exit 1/);
+  });
+
+  it("fails for a package without a smoke test, which smoke-test.yml shouldn't have listed", () => {
+    const generated = dispatcher('smoke-test', []);
+    assert.match(generated, /::error::\$PACKAGE has no smoke test/);
     assert.match(generated, /exit 1/);
   });
 
@@ -162,8 +169,14 @@ describe('with packages', () => {
     assert.deepEqual(listSmokeTests(root, { package: 'await-task-action', major: 3 }), { local: [], server: [] });
   });
 
-  it('fails for a package without a smoke test', () => {
-    assert.throws(() => listSmokeTests(root, { package: 'login' }), /login has no smoke test/);
+  it('lists nothing for an Action without a smoke test, so its distribution still passes', () => {
+    assert.deepEqual(listSmokeTests(root, { package: 'login' }), { local: [], server: [] });
+    assert.deepEqual(listSmokeTests(root, { package: 'login', major: 2 }), { local: [], server: [] });
+  });
+
+  it("fails for a package that isn't an Action, such as a typo in a manual run", () => {
+    assert.throws(() => listSmokeTests(root, { package: 'test-fixtures' }), /test-fixtures isn't an Action package/);
+    assert.throws(() => listSmokeTests(root, { package: 'logn' }), /logn isn't an Action package/);
     assert.throws(() => listSmokeTests(root, { major: 4 }), /--major needs --package/);
   });
 

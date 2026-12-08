@@ -24,7 +24,6 @@ runs:
       run: |
         case "$PACKAGE" in
           *)
-            echo "::error::$PACKAGE has no workflow test. Add packages/$PACKAGE/workflow-test/action.yml and run npm run smoke-tests:generate."
-            exit 1
+            echo "::notice::$PACKAGE has no workflow test, so it's skipped. Add packages/$PACKAGE/workflow-test/action.yml and run npm run smoke-tests:generate."
             ;;
         esac
