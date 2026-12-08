@@ -79,3 +79,17 @@ A package whose tests need a server declares it in its `package.json`, and can d
 - The workflow uses the `RELEASE_PLEASE_GITHUB_TOKEN` secret rather than `GITHUB_TOKEN`, because GitHub doesn't start workflows for PRs and releases that `GITHUB_TOKEN` creates. Release PRs need `test.yml` to pass like any other PR.
 - A release PR's title comes from Release Please, `chore(main): release <package> X.Y.Z`. The version bump comes from the Conventional Commit titles of the PRs merged since the last release that change files under `packages/<package>/`.
 - It doesn't use the `node-workspace` plugin. A release PR bumps the version in the package's `package.json` but not in the root `package-lock.json`. `npm ci` accepts that, and the next `npm install` updates the lockfile. By default the plugin merges every package's release PR into one. Even without that, its lockfile change would make every package affected, so each release PR would test all of them.
+
+### Releasing many Actions at once
+
+Every release PR changes `.release-please-manifest.json`, so merging one makes the others stale. Release Please rebuilds and force-pushes them on its next run. Then `test.yml` has to pass again on each one, and if the branch rules dismiss stale approvals, each one needs approving again. Use `scripts/release-all.mjs` when several release PRs are open and you want to release them together. It merges the open release PRs one at a time, in package order. Before each merge it waits for Release Please to finish on `main` and for `all-checks-passed` to pass on the PR's current head. It stops on a failed check, a merge conflict or a timeout.
+
+```sh
+node scripts/release-all.mjs --dry-run                # list the release PRs and what it would do
+node scripts/release-all.mjs                          # approve and merge them all, after asking
+node scripts/release-all.mjs login await-task-action  # only these packages
+```
+
+It approves each PR as you. That works around dismissed approvals for release PRs only, because a rebuilt release PR carries no new code: just a version bump, changelog and manifest line regenerated from `main`. Don't use it for any other PR. GitHub doesn't let you approve your own PR, so it stops if you opened a release PR, which happens if the Release Please token is your own.
+
+Before relying on it, check on two release PRs whether GitHub actually dismisses the approval when the force-push leaves the diff unchanged. If it doesn't, `gh pr merge --auto` on each release PR is enough.
