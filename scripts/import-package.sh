@@ -21,6 +21,12 @@
 # Imports run one at a time, because merge-import changes repository settings.
 # Claim the import lock in the team Slack channel before a real run, and
 # release it once the import is merged.
+#
+# The monorepo's tag ruleset stops most people creating tags, so that every
+# release tag comes from Release Please. The import pushes the old release
+# tags, so add yourself as a bypass in the "Restrict tag operations" ruleset
+# before a real run, and remove yourself once the import PR is open. The
+# script checks you can bypass it before it does any work.
 
 set -euo pipefail
 
@@ -90,6 +96,24 @@ monorepo_slug() {
   url=$(git remote get-url origin 2>/dev/null) || die "This repository has no 'origin' remote."
   gh repo view "$url" --json nameWithOwner --jq .nameWithOwner \
     || die "Can't read origin ($url) as a GitHub repository. Check the remote and your GitHub access."
+}
+
+# Prints the names of the active tag rulesets that would stop you creating the
+# import's tags: those with a creation rule that GitHub says you can't bypass.
+# Every such ruleset counts, whichever tags it covers, so this errs towards
+# stopping. It includes rulesets inherited from the organization.
+blocking_tag_rulesets() {
+  local monorepo="$1" ids id
+  ids=$(gh api --paginate "repos/$monorepo/rulesets?targets=tag" \
+    --jq '.[] | select(.enforcement == "active") | .id') \
+    || die "Can't read $monorepo's tag rulesets. Check your GitHub access."
+  for id in $ids; do
+    gh api "repos/$monorepo/rulesets/$id" --jq '
+      select(any(.rules[]; .type == "creation"))
+      | select(.current_user_can_bypass != "always" and .current_user_can_bypass != "exempt")
+      | .name' \
+      || die "Can't read $monorepo's tag ruleset $id. Check your GitHub access."
+  done
 }
 
 # Picks the file that `git log --follow` traces. A file that already exists in
@@ -234,6 +258,22 @@ main() {
   [ -z "$existing_tags" ] || die "Tags in the '$package-v*' namespace already exist (on origin or locally):
 $(printf '%s\n' "$existing_tags" | indent)
 Delete them first."
+
+  # Checked now, so an import that can't push stops before the slow rewrite.
+  local blocking message
+  blocking=$(blocking_tag_rulesets "$monorepo")
+  if [ -n "$blocking" ]; then
+    message="You can't create tags in $monorepo, so the import's release tags can't be pushed. These rulesets block it, and you can't bypass them:
+$(printf '%s\n' "$blocking" | indent)
+Add yourself as a bypass in each of them, run the import again, and remove yourself once the import PR is open:
+    https://github.com/$monorepo/settings/rules"
+    if $dry_run; then
+      warn "$message"
+      warn "A real run would stop here. The dry run carries on."
+    else
+      die "$message"
+    fi
+  fi
   ok "Ready to import"
 
   step "Reading $source_repo"
@@ -485,7 +525,8 @@ MSG
   ok "$pr_url"
 
   info ""
-  info "${BOLD}Next:${RESET} merge it with merge-import, not the merge button. Then release the import lock in the team Slack channel."
+  info "${BOLD}Next:${RESET} remove yourself as a bypass in the tag ruleset: https://github.com/$monorepo/settings/rules"
+  info "Then merge it with merge-import, not the merge button, and release the import lock in the team Slack channel."
 }
 
 main "$@"
