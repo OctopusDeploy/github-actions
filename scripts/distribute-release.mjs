@@ -1,10 +1,11 @@
 // Works out what distribute-release.yml publishes for a monorepo release:
 //
-//   node scripts/distribute-release.mjs parse <tag>
+//   node scripts/distribute-release.mjs parse <tag> [<source>]
 //   git tag --list | node scripts/distribute-release.mjs tags <version>
 //
 // `parse` checks that <tag> is <package>-vX.Y.Z, for a package Release Please
-// releases, at the version in its package.json. It prints the package,
+// releases, at the version in its package.json. <source> is the monorepo
+// checked out at <tag>, by default this checkout. It prints the package,
 // version and major, and in GitHub Actions writes them to $GITHUB_OUTPUT.
 //
 // `tags` reads the distribution repository's tags on stdin and prints whether
@@ -82,20 +83,25 @@ export function planTags(versionText, tags) {
  * Checks the tag is a release of a package Release Please releases, at the
  * version in that package's package.json.
  * @param {string} tag
+ * @param {string} source the monorepo checked out at the tag
  */
-function parse(tag) {
+function parse(tag, source) {
   const release = parseReleaseTag(tag);
   const path = `packages/${release.package}`;
 
+  // A tag imported from an old repository points into its history, which has no config.
+  const configPath = join(source, 'release-please-config.json');
+  if (!existsSync(configPath))
+    throw new Error(`${tag} has no release-please-config.json, so it isn't a monorepo release.`);
   /** @type {{ packages: Record<string, unknown> }} */
-  const config = JSON.parse(readFileSync(join(root, 'release-please-config.json'), 'utf8'));
+  const config = JSON.parse(readFileSync(configPath, 'utf8'));
   if (!Object.hasOwn(config.packages, path)) {
     throw new Error(`${path} isn't in release-please-config.json, so it isn't distributed.`);
   }
-  if (!existsSync(join(root, path, 'action.yml'))) throw new Error(`${path} has no action.yml.`);
+  if (!existsSync(join(source, path, 'action.yml'))) throw new Error(`${path} has no action.yml.`);
 
   /** @type {{ version?: string }} */
-  const manifest = JSON.parse(readFileSync(join(root, path, 'package.json'), 'utf8'));
+  const manifest = JSON.parse(readFileSync(join(source, path, 'package.json'), 'utf8'));
   if (manifest.version !== release.version) {
     throw new Error(`${tag} doesn't match ${path}/package.json, which has version ${manifest.version}.`);
   }
@@ -135,12 +141,12 @@ function output(values) {
 }
 
 if (import.meta.main) {
-  const [command, arg] = process.argv.slice(2);
+  const [command, arg, source = root] = process.argv.slice(2);
   try {
-    if (command === 'parse' && arg) parse(arg);
+    if (command === 'parse' && arg) parse(arg, source);
     else if (command === 'tags' && arg) tags(arg);
     else {
-      console.error('Usage: node scripts/distribute-release.mjs parse <tag>');
+      console.error('Usage: node scripts/distribute-release.mjs parse <tag> [<source>]');
       console.error('       git tag --list | node scripts/distribute-release.mjs tags <version>');
       process.exit(2);
     }

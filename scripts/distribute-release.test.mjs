@@ -29,6 +29,61 @@ describe('parseReleaseTag', () => {
   });
 });
 
+describe('distribute-release.mjs parse', () => {
+  const lib = join(import.meta.dirname, 'distribute-release.mjs');
+  /** @type {string} */
+  let source;
+
+  before(() => {
+    source = mkdtempSync(join(tmpdir(), 'distribute-release-parse-'));
+    mkdirSync(join(source, 'packages', 'demo'), { recursive: true });
+    writeFileSync(join(source, 'release-please-config.json'), '{ "packages": { "packages/demo": {} } }\n');
+    writeFileSync(join(source, 'packages', 'demo', 'action.yml'), 'runs:\n  using: node24\n');
+    writeFileSync(join(source, 'packages', 'demo', 'package.json'), '{ "version": "4.1.0" }\n');
+  });
+
+  after(() => rmSync(source, { recursive: true, force: true }));
+
+  /**
+   * @param {string} tag
+   * @param {string} [dir]
+   */
+  const parse = (tag, dir = source) =>
+    spawnSync(process.execPath, [lib, 'parse', tag, dir], {
+      env: { ...process.env, GITHUB_OUTPUT: '' },
+      encoding: 'utf8',
+    });
+
+  it('reads the package from the release checkout it is given', () => {
+    const result = parse('demo-v4.1.0');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, 'package=demo\nversion=4.1.0\nmajor=4\n');
+  });
+
+  it("rejects a version that doesn't match package.json", () => {
+    const result = parse('demo-v4.1.1');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /has version 4\.1\.0/);
+  });
+
+  it("rejects a package that isn't in release-please-config.json", () => {
+    const result = parse('other-v1.0.0');
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /isn't in release-please-config\.json/);
+  });
+
+  it('rejects a tag imported from an old repository', () => {
+    const imported = mkdtempSync(join(tmpdir(), 'distribute-release-imported-'));
+    try {
+      const result = parse('demo-v4.0.8', imported);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, /isn't a monorepo release/);
+    } finally {
+      rmSync(imported, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('planTags', () => {
   const tags = ['v3', 'v3.2', 'v3.2.0', 'v4', 'v4.0', 'v4.0.7', 'v4.0.8', 'v4.1', 'v4.1.0', 'not-a-version'];
 
