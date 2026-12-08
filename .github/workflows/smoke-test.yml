@@ -1,8 +1,10 @@
 name: Smoke Test
 
-# A placeholder, so distribute-release.yml can call it. BMBB-1596 replaces the
-# job with the generated workflow tests against OctopusDeploy/<package>@v<major>,
-# and adds the nightly and manual triggers.
+# Runs each package's smoke test against what consumers run,
+# `uses: OctopusDeploy/<package>@v<major>`. scripts/generate-smoke-tests.mjs
+# generates the smoke tests from the workflow tests. distribute-release.yml calls
+# this after each distribution. It also runs nightly, and by hand, for every
+# package's current major.
 
 on:
   workflow_call:
@@ -12,21 +14,167 @@ on:
         required: true
         type: string
       major:
-        description: The major version to test, such as 4
+        description: The major that was released, such as 4. Only the package's current major has a smoke test.
         required: true
+        type: string
+    secrets:
+      DB_IMAGE_SA_PASSWORD:
+        required: true
+      OD_IMAGE_ADMIN_API_KEY:
+        required: true
+      OCTOPUS_SERVER_BASE64_LICENSE:
+        required: true
+  schedule:
+    # Every package, nightly at 6am Brisbane time (20:00 UTC), an hour after
+    # test.yml. It has to finish before RepositoryHealthReport checks for failing
+    # scheduled builds at 8am Brisbane time (22:00 UTC).
+    - cron: '0 6 * * *'
+      timezone: Australia/Brisbane
+  workflow_dispatch:
+    inputs:
+      package:
+        description: The package to test, such as await-task-action. Leave it empty to test every package.
+        required: false
         type: string
 
 permissions:
   contents: read
 
 jobs:
-  smoke-test:
-    name: Smoke test (${{ inputs.package }}@v${{ inputs.major }})
+  packages:
+    name: List the smoke tests
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      local: ${{ steps.list.outputs.local }}
+      server: ${{ steps.list.outputs.server }}
     steps:
-      - name: No smoke tests yet
+      - name: Check out code
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6.5.0
+        with:
+          node-version-file: .nvmrc
+
+      # Empty on a nightly run, so every package with a smoke test.
+      - name: List the smoke tests
+        id: list
         env:
           PACKAGE: ${{ inputs.package }}
           MAJOR: ${{ inputs.major }}
-        run: echo "::notice::No smoke tests yet for OctopusDeploy/$PACKAGE@v$MAJOR. BMBB-1596 adds them."
+        run: node scripts/generate-smoke-tests.mjs --list --package "$PACKAGE" --major "$MAJOR"
+
+  local:
+    name: Smoke test (${{ matrix.package }})
+    needs: packages
+    if: needs.packages.outputs.local != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.packages.outputs.local) }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Run the smoke test
+        uses: ./.github/actions/smoke-test
+        with:
+          package: ${{ matrix.package }}
+
+  # The same server as test.yml's server-tests job.
+  server:
+    name: Smoke test (${{ matrix.package }})
+    needs: packages
+    if: needs.packages.outputs.server != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.packages.outputs.server) }}
+    env:
+      PACKAGE: ${{ matrix.package }}
+      OCTOPUS_TEST_URL: http://localhost:8080
+      OCTOPUS_TEST_API_KEY: ${{ secrets.OD_IMAGE_ADMIN_API_KEY }}
+    services:
+      mssql:
+        image: mcr.microsoft.com/mssql/server:2022-latest
+        env:
+          ACCEPT_EULA: Y
+          MSSQL_PID: Developer
+          MSSQL_SA_PASSWORD: ${{ secrets.DB_IMAGE_SA_PASSWORD }}
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$MSSQL_SA_PASSWORD\" -Q \"SELECT 1\" || exit 1"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 30
+          --health-start-period 10s
+      octopus:
+        image: octopusdeploy/octopusdeploy:${{ vars.OCTOPUS_SERVER_TAG || 'latest' }}
+        env:
+          ACCEPT_EULA: Y
+          ENABLE_USAGE: N
+          DB_CONNECTION_STRING: Server=mssql;Database=OctopusDeploy;User Id=sa;Password=${{ secrets.DB_IMAGE_SA_PASSWORD }};TrustServerCertificate=true
+          ADMIN_API_KEY: ${{ secrets.OD_IMAGE_ADMIN_API_KEY }}
+          OCTOPUS_SERVER_BASE64_LICENSE: ${{ secrets.OCTOPUS_SERVER_BASE64_LICENSE }}
+        ports:
+          - 8080:8080
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6.5.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # For setup-fixtures. The smoke test itself runs the published Action.
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Wait for Octopus Server
+        env:
+          OCTOPUS_CONTAINER: ${{ job.services.octopus.id }}
+        run: |
+          for _ in $(seq 60); do
+            if curl --silent --fail --header "X-Octopus-ApiKey: $OCTOPUS_TEST_API_KEY" "$OCTOPUS_TEST_URL/api/users/me" > /dev/null; then
+              echo "Octopus Server is up"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::Octopus Server didn't start within 5 minutes."
+          docker logs "$OCTOPUS_CONTAINER"
+          exit 1
+
+      - name: Set up fixtures
+        id: fixtures
+        run: npm run --if-present setup-fixtures -w "packages/$PACKAGE"
+
+      - name: Run the smoke test
+        uses: ./.github/actions/smoke-test
+        with:
+          package: ${{ matrix.package }}
+          fixtures: ${{ toJSON(steps.fixtures.outputs) }}
+
+      - name: Tear down fixtures
+        if: always() && steps.fixtures.outcome != 'skipped'
+        run: npm run --if-present teardown-fixtures -w "packages/$PACKAGE"
+        env:
+          OCTOPUS_TEST_FIXTURES: ${{ toJSON(steps.fixtures.outputs) }}
+
+      - name: Show Octopus Server logs
+        if: failure()
+        env:
+          OCTOPUS_CONTAINER: ${{ job.services.octopus.id }}
+        run: docker logs "$OCTOPUS_CONTAINER" || true
