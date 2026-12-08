@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Merges the import pull request that import-package.sh opened, with a merge
-# commit, so the imported history survives. Step 6 of the per-Action procedure
+# commit, so the imported history survives. Step 10 of the per-Action procedure
 # in MAINTAINING.md.
 #
 # The repository only allows squash merging, and squash merging an import

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Converts imported/<package>, as import-package.sh brought it in, into a
-# working packages/<package>. Step 8 of the per-Action procedure in
+# working packages/<package>. Step 12 of the per-Action procedure in
 # MAINTAINING.md, after the import is merged and formatted.
 #
 # Every tracked file is classified against an allowlist: moved, or deleted
