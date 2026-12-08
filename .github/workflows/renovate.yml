@@ -6,14 +6,27 @@ on:
     - cron: '0 3 * * *'
       timezone: Australia/Brisbane
   workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Run Renovate without creating branches or PRs
+        type: boolean
+        default: false
 
 permissions:
   contents: read
+
+# Two Renovate runs at once would push the same renovate/ branches. A run started during another waits for it.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
 
 jobs:
   renovate:
     uses: OctopusDeploy/team-bmbb-renovate-config/.github/workflows/renovate.yml@main
     permissions:
       contents: read
+    with:
+      # Scheduled runs have no inputs, so this is false for them.
+      dry-run: ${{ inputs.dry-run == true }}
     secrets:
       RENOVATE_GITHUB_TOKEN: ${{ secrets.RENOVATE_GITHUB_TOKEN }}
