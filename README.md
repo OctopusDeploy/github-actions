@@ -2,7 +2,7 @@
 
 <img alt="" src="assets/github-actions-octopus.png" />
 
-The source for Octopus Deploy's GitHub Actions. Issues and pull requests for every Action belong here.
+The source for Octopus Deploy's GitHub Actions. We're moving the Actions in one at a time: once an Action has moved, its source, issues and pull requests are here instead of in its own repository.
 
 You don't use this repository in a workflow. Each Action is published to its own repository, `OctopusDeploy/<action>`, and you use it from there as before:
 
@@ -12,23 +12,23 @@ You don't use this repository in a workflow. Each Action is published to its own
 
 ## Actions
 
-| Action                                                                                                    | Does                                                      |
-| --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- |
-| [`login`](https://github.com/OctopusDeploy/login)                                                         | Logs in to your Octopus Server                            |
-| [`install-octopus-cli-action`](https://github.com/OctopusDeploy/install-octopus-cli-action)               | Installs the Octopus CLI                                  |
-| [`create-release-action`](https://github.com/OctopusDeploy/create-release-action)                         | Creates a release                                         |
-| [`deploy-release-action`](https://github.com/OctopusDeploy/deploy-release-action)                         | Deploys a release                                         |
-| [`deploy-release-tenanted-action`](https://github.com/OctopusDeploy/deploy-release-tenanted-action)       | Deploys a release to tenants                              |
-| [`run-runbook-action`](https://github.com/OctopusDeploy/run-runbook-action)                               | Runs a runbook                                            |
-| [`await-task-action`](https://github.com/OctopusDeploy/await-task-action)                                 | Waits for a server task, such as a deployment, to finish  |
-| [`push-package-action`](https://github.com/OctopusDeploy/push-package-action)                             | Pushes packages to the built-in repository                |
-| [`push-build-information-action`](https://github.com/OctopusDeploy/push-build-information-action)         | Pushes build information for a package                    |
-| [`create-zip-package-action`](https://github.com/OctopusDeploy/create-zip-package-action)                 | Creates a Zip package                                     |
-| [`create-nuget-package-action`](https://github.com/OctopusDeploy/create-nuget-package-action)             | Creates a NuGet package                                   |
-| [`create-ephemeral-environment`](https://github.com/OctopusDeploy/create-ephemeral-environment)           | Creates an ephemeral environment                          |
-| [`deprovision-ephemeral-environment`](https://github.com/OctopusDeploy/deprovision-ephemeral-environment) | Deprovisions an ephemeral environment across all projects |
+| Action                                                                                                    | Does                                                      | Source                                                                               |
+| --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| [`login`](https://github.com/OctopusDeploy/login)                                                         | Logs in to your Octopus Server                            | [Own repository](https://github.com/OctopusDeploy/login)                             |
+| [`install-octopus-cli-action`](https://github.com/OctopusDeploy/install-octopus-cli-action)               | Installs the Octopus CLI                                  | [Own repository](https://github.com/OctopusDeploy/install-octopus-cli-action)        |
+| [`create-release-action`](https://github.com/OctopusDeploy/create-release-action)                         | Creates a release                                         | [Own repository](https://github.com/OctopusDeploy/create-release-action)             |
+| [`deploy-release-action`](https://github.com/OctopusDeploy/deploy-release-action)                         | Deploys a release                                         | [Own repository](https://github.com/OctopusDeploy/deploy-release-action)             |
+| [`deploy-release-tenanted-action`](https://github.com/OctopusDeploy/deploy-release-tenanted-action)       | Deploys a release to tenants                              | [Own repository](https://github.com/OctopusDeploy/deploy-release-tenanted-action)    |
+| [`run-runbook-action`](https://github.com/OctopusDeploy/run-runbook-action)                               | Runs a runbook                                            | [Own repository](https://github.com/OctopusDeploy/run-runbook-action)                |
+| [`await-task-action`](https://github.com/OctopusDeploy/await-task-action)                                 | Waits for a server task, such as a deployment, to finish  | [Own repository](https://github.com/OctopusDeploy/await-task-action)                 |
+| [`push-package-action`](https://github.com/OctopusDeploy/push-package-action)                             | Pushes packages to the built-in repository                | [Own repository](https://github.com/OctopusDeploy/push-package-action)               |
+| [`push-build-information-action`](https://github.com/OctopusDeploy/push-build-information-action)         | Pushes build information for a package                    | [Own repository](https://github.com/OctopusDeploy/push-build-information-action)     |
+| [`create-zip-package-action`](https://github.com/OctopusDeploy/create-zip-package-action)                 | Creates a Zip package                                     | [Own repository](https://github.com/OctopusDeploy/create-zip-package-action)         |
+| [`create-nuget-package-action`](https://github.com/OctopusDeploy/create-nuget-package-action)             | Creates a NuGet package                                   | [Own repository](https://github.com/OctopusDeploy/create-nuget-package-action)       |
+| [`create-ephemeral-environment`](https://github.com/OctopusDeploy/create-ephemeral-environment)           | Creates an ephemeral environment                          | [Own repository](https://github.com/OctopusDeploy/create-ephemeral-environment)      |
+| [`deprovision-ephemeral-environment`](https://github.com/OctopusDeploy/deprovision-ephemeral-environment) | Deprovisions an ephemeral environment across all projects | [Own repository](https://github.com/OctopusDeploy/deprovision-ephemeral-environment) |
 
-We're moving the Actions in one at a time. An Action's source is in `packages/<action>` once it has moved, and in its own repository until then. Each Action's README, here and in its own repository, has the inputs, outputs and examples.
+Source says where each Action's code is: `packages/<action>` once it has moved in, and its own repository until then. Raise issues and pull requests there. Each Action's README has the inputs, outputs and examples.
 
 ## How it fits together
 

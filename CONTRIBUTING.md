@@ -4,9 +4,9 @@ Thanks for helping. This guide covers raising an issue, setting up, building and
 
 ## Issues and pull requests
 
-Raise issues and pull requests here, for any of the Actions. The Action repositories, such as `OctopusDeploy/create-release-action`, only receive releases from this repository, so they don't accept either. We label each issue and pull request with the Actions it's about.
+Raise issues and pull requests where the Action's source is. The Source column in the [Actions](README.md#actions) table says where: here once the Action has moved in, and its own repository, such as `OctopusDeploy/create-release-action`, until then. Once an Action has moved, its own repository only receives releases from here, so it doesn't accept either.
 
-An Action that hasn't moved in yet still takes issues and pull requests in its own repository. See [Actions](README.md#actions).
+Here, we label each issue and pull request with the Actions it's about.
 
 For a bug, include the Action and version, the workflow step with its inputs, the log, and your Octopus Server version. Never include an API key or other secret.
 

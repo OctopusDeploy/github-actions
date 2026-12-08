@@ -403,7 +403,7 @@ That merges main into the branch, which keeps the history. Then wait for the che
   info ""
   info "${BOLD}Next:${RESET} release the import lock in the team Slack channel. Check that git blame shows the original authors:"
   info "    git fetch origin main && git blame origin/main -- ${blame_file:-$IMPORT_DIR/$package} | head"
-  info "Then lint and format $IMPORT_DIR/$package in its own pull request (step 7)."
+  info "Then lint and format $IMPORT_DIR/$package in its own pull request (step 11)."
 }
 
 main "$@"
