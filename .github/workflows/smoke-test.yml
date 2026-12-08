@@ -138,7 +138,7 @@ jobs:
           node-version-file: .nvmrc
           cache: npm
 
-      # For setup-fixtures. The smoke test itself runs the published Action.
+      # For the build and setup-fixtures. The smoke test itself runs the published Action.
       - name: Install dependencies
         run: npm ci
 
@@ -156,6 +156,11 @@ jobs:
           echo "::error::Octopus Server didn't start within 5 minutes."
           docker logs "$OCTOPUS_CONTAINER"
           exit 1
+
+      # As in server-tests, so setup-fixtures runs the same way in both. The
+      # smoke test itself doesn't use the build.
+      - name: Build
+        run: npm run build -w "packages/$PACKAGE"
 
       - name: Set up fixtures
         id: fixtures
