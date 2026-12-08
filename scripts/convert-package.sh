@@ -288,6 +288,15 @@ main() {
   [ -z "$unknown" ] || die "No rule covers these files:
 $(printf '%s' "$unknown" | indent)
 This repository differs from the ones the rules came from. Decide what each is, add a rule for it to classify() or DELETE_FILES, and run this again."
+  # Every package's entry is src/index.ts, whatever the old build bundled.
+  local entry
+  entry=$(node "$lib" entry "$package" "$moves") || die "Couldn't find the entry point. See above."
+  if [ "$(awk -F'\t' -v entry="$entry" '$1 == entry { print $2 }' "$moves")" != src/index.ts ]; then
+    awk -F'\t' -v OFS='\t' -v entry="$entry" '$1 == entry { $2 = "src/index.ts" } 1' "$moves" >"$moves.new"
+    mv "$moves.new" "$moves"
+    info "The entry, $entry, becomes src/index.ts."
+  fi
+
   local collisions
   collisions=$(cut -f2 "$moves" | sort | uniq -d)
   [ -z "$collisions" ] || die "Two files would move to the same place:

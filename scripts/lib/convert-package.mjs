@@ -2,9 +2,11 @@
 // and deletes files with git, and calls this for everything that reads or
 // writes what's inside them:
 //
+//   node scripts/lib/convert-package.mjs entry <package> <moves.tsv>
 //   node scripts/lib/convert-package.mjs apply <package> <moves.tsv> <deletes.txt> <notes.json>
 //   node scripts/lib/convert-package.mjs todo <package> <notes.json> <todo.md> [<build.log>]
 //
+// `entry` prints the file the old build bundled, which moves to src/index.ts.
 // `apply` runs from the monorepo root after the moves. moves.tsv has one
 // `<old path>\t<new path>` line per moved file, relative to imported/<package>
 // and packages/<package>. deletes.txt has one deleted path per line. The
@@ -242,6 +244,36 @@ function compareVersions(a, b) {
   return 0;
 }
 
+// ------------------------------------------------------------------- entry --
+
+/**
+ * @param {string} name
+ * @param {string} movesFile
+ */
+function printEntry(name, movesFile) {
+  console.log(oldEntry(readOldManifest(`${IMPORT_DIR}/${name}`), readMoves(movesFile)));
+}
+
+/** @param {string} movesFile */
+function readMoves(movesFile) {
+  return new Map(
+    readFileSync(movesFile, 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => /** @type {[string, string]} */ (line.split('\t'))),
+  );
+}
+
+/**
+ * @param {string} sourceDir
+ * @returns {PackageJson}
+ */
+function readOldManifest(sourceDir) {
+  const text = readAtHead(`${sourceDir}/package.json`);
+  if (text === null) throw new Error(`${sourceDir}/package.json isn't in HEAD.`);
+  return JSON.parse(text);
+}
+
 // ------------------------------------------------------------------- apply --
 
 /**
@@ -254,19 +286,10 @@ function apply(name, movesFile, deletesFile, notesFile) {
   const sourceDir = `${IMPORT_DIR}/${name}`;
   const targetDir = `${PACKAGES_DIR}/${name}`;
 
-  /** @type {Map<string, string>} */
-  const moves = new Map(
-    readFileSync(movesFile, 'utf8')
-      .split('\n')
-      .filter(Boolean)
-      .map((line) => /** @type {[string, string]} */ (line.split('\t'))),
-  );
+  const moves = readMoves(movesFile);
   const deletes = new Set(readFileSync(deletesFile, 'utf8').split('\n').filter(Boolean));
 
-  const oldManifestText = readAtHead(`${sourceDir}/package.json`);
-  if (oldManifestText === null) throw new Error(`${sourceDir}/package.json isn't in HEAD.`);
-  /** @type {PackageJson} */
-  const oldManifest = JSON.parse(oldManifestText);
+  const oldManifest = readOldManifest(sourceDir);
   if (!oldManifest.version) throw new Error(`${sourceDir}/package.json has no version.`);
 
   /** @type {Notes} */
@@ -329,7 +352,7 @@ function apply(name, movesFile, deletesFile, notesFile) {
       : 'it has no integration tests';
   }
 
-  notes.entry = buildEntry(oldManifest, moves);
+  notes.entry = /** @type {string} */ (moves.get(oldEntry(oldManifest, moves)));
   checkBundledImports(oldManifest, targetDir, codeFiles, notes);
 
   const jestConfig = readJestConfig(sourceDir, oldManifest, notes);
@@ -457,16 +480,16 @@ function rewriteJest(source, path, notes) {
 }
 
 /**
- * The file esbuild bundles: the entry the old build named, if it moved, or
- * src/index.ts.
+ * The file the old build bundled, relative to imported/<package>: the one its
+ * esbuild command names, or src/index.ts, or src/main.ts.
  * @param {PackageJson} manifest
  * @param {Map<string, string>} moves
  */
-function buildEntry(manifest, moves) {
+function oldEntry(manifest, moves) {
   const scripts = Object.values(manifest.scripts ?? {}).join(' ');
   const named = scripts.match(/\besbuild\s+(src\/[\w./-]+\.ts)\b/)?.[1];
   for (const candidate of [named, 'src/index.ts', 'src/main.ts']) {
-    if (candidate && moves.has(candidate)) return /** @type {string} */ (moves.get(candidate));
+    if (candidate && moves.has(candidate)) return candidate;
   }
   throw new Error(
     "Can't find the entry point: no esbuild entry in the old scripts, and no src/index.ts or src/main.ts.",
@@ -928,12 +951,15 @@ try {
   if (args[0] !== undefined && !/^[a-z0-9][a-z0-9-]*$/.test(args[0])) {
     throw new Error(`Package name must be lowercase letters, digits and hyphens, got: ${args[0]}`);
   }
-  if (command === 'apply' && args.length === 4) {
+  if (command === 'entry' && args.length === 2) {
+    printEntry(args[0], args[1]);
+  } else if (command === 'apply' && args.length === 4) {
     apply(args[0], args[1], args[2], args[3]);
   } else if (command === 'todo' && (args.length === 3 || args.length === 4)) {
     todo(args[0], args[1], args[2], args[3]);
   } else {
-    console.error('Usage: convert-package.mjs apply <package> <moves.tsv> <deletes.txt> <notes.json>');
+    console.error('Usage: convert-package.mjs entry <package> <moves.tsv>');
+    console.error('       convert-package.mjs apply <package> <moves.tsv> <deletes.txt> <notes.json>');
     console.error('       convert-package.mjs todo <package> <notes.json> <todo.md> [<build.log>]');
     process.exit(2);
   }
