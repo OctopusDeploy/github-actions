@@ -1,4 +1,8 @@
-# Both teams own the whole repository, and an approval from either one counts.
-# There are no per-package owners: every package follows the same process, and
-# branch protection needs a code owner's approval on every pull request.
-* @OctopusDeploy/team-devex @OctopusDeploy/team-big-mouth-billy-bass
+# Big Mouth Billy Bass owns the whole repository. There are no per-package
+# owners: every package follows the same process.
+#
+# Code owners are requested as reviewers, but branch protection doesn't need
+# their approval. The repository is exempt from code-owner review in
+# GithubBranchProtections so that renovate-approve.yml's approvals count, so any
+# one approval merges a pull request.
+* @OctopusDeploy/team-big-mouth-billy-bass
