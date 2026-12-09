@@ -94,6 +94,8 @@ die() {
 
 indent() { sed 's/^/    /'; }
 
+lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+
 dry_run=false
 blockers=0
 
@@ -175,6 +177,12 @@ readonly NORMALIZE='{
 
 # ---------------------------------------------------------------- cleanup ---
 
+# Prints how to delete a ref. The lock's deletion rule can block that too.
+delete_hint() {
+  printf '    gh api --method DELETE repos/%s/git/%s\n' "$repo" "$1"
+  printf 'If that'"'"'s rejected, the lock'"'"'s deletion rule is blocking you too. Set the ruleset'"'"'s enforcement to Disabled in %s'"'"'s settings, delete the ref, then run this script again, which turns it back on.' "$repo"
+}
+
 repo=""
 # Refs the final check managed to create, which it must delete again.
 created_refs=()
@@ -186,8 +194,8 @@ on_exit() {
     if api --method DELETE "repos/$repo/git/$ref" --silent >/dev/null; then
       warn "Deleted $ref, which the check created."
     else
-      printf '\n%sERROR: Couldn'"'"'t delete %s from %s. Delete it with:\n    gh api --method DELETE repos/%s/git/%s%s\n' \
-        "$RED" "$ref" "$repo" "$repo" "$ref" "$RESET" >&2
+      printf '\n%sERROR: Couldn'"'"'t delete %s from %s. Delete it with:\n%s%s\n' \
+        "$RED" "$ref" "$repo" "$(delete_hint "$ref")" "$RESET" >&2
     fi
     [ "$status" -ne 0 ] || status=1
   done
@@ -257,19 +265,20 @@ main() {
   if [ -n "$repo_override" ]; then
     [[ "$repo_override" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || die "--repo must be owner/repo, got: $repo_override"
     repo="$repo_override"
-    # Locking a repository of ours that isn't a distribution repository would
-    # stop everyone working in it.
-    if [ "$(printf '%s' "${repo%%/*}" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')" ]; then
-      if [ "${repo#*/}" != "$package" ] || ! $known; then
-        die "$repo isn't $OWNER/$package, or isn't a distribution repository. Only use --repo for a repository outside $OWNER."
-      fi
-    fi
   else
     $known || die "$package isn't a distribution repository. They are:
 $(printf '%s\n' "${DISTRIBUTION_REPOS[@]}" | indent)"
     repo="$OWNER/$package"
   fi
-  [ "${repo#*/}" != "$MONOREPO_NAME" ] || die "$repo is the monorepo. Never lock it."
+  # GitHub names are case-insensitive, so every comparison below is too.
+  local ours=false
+  if [ "$(lower "${repo%%/*}")" = "$(lower "$OWNER")" ]; then ours=true; fi
+  [ "$(lower "${repo#*/}")" != "$MONOREPO_NAME" ] || die "$repo is the monorepo. Never lock it."
+  # Locking a repository of ours that isn't a distribution repository would
+  # stop everyone working in it.
+  if $ours && { [ "$(lower "${repo#*/}")" != "$package" ] || ! $known; }; then
+    die "$repo isn't $OWNER/$package, or isn't a distribution repository. Only use --repo for a repository outside $OWNER."
+  fi
 
   trap on_exit EXIT
   trap 'exit 130' INT
@@ -295,8 +304,9 @@ $(last_error)"
 $(last_error)"
   read -r full_name archived default_branch is_admin <<<"$details"
   # GitHub redirects a renamed repository, so this would otherwise lock
-  # whatever it was renamed to.
-  [ "$full_name" = "$repo" ] || die "$repo is now $full_name. Check the name."
+  # whatever it was renamed to. From here on, use the name as GitHub has it.
+  [ "$(lower "$full_name")" = "$(lower "$repo")" ] || die "$repo is now $full_name. Check the name."
+  repo="$full_name"
   [ "$archived" = false ] || die "$repo is archived. A distribution repository must stay writable for the App."
   info "Default branch: $default_branch"
   if [ "$is_admin" = true ]; then
@@ -333,18 +343,38 @@ $(last_error)" ;;
   status=0
   ignored=$(api -H "Accept: application/vnd.github.raw+json" "repos/$PROTECTIONS_REPO/contents/$PROTECTIONS_CONFIG") || status=$?
   if [ "$status" -ne 0 ]; then
-    warn "Can't read $PROTECTIONS_CONFIG in $PROTECTIONS_REPO, so can't check $repo is in ignored_repositories. Check it yourself."
+    if $ours; then
+      blocker "Can't read $PROTECTIONS_CONFIG in $PROTECTIONS_REPO, so can't check ${repo#*/} is in ignored_repositories. Get read access to $PROTECTIONS_REPO, or ask someone who has it to run this.
+$(last_error | indent)"
+    else
+      warn "Can't read $PROTECTIONS_CONFIG in $PROTECTIONS_REPO. That doesn't matter outside $OWNER."
+    fi
   else
     ignored=$(printf '%s' "$ignored" | jq --arg name "${repo#*/}" '(.ignored_repositories // []) | index($name) != null') \
       || die "Can't parse $PROTECTIONS_CONFIG in $PROTECTIONS_REPO."
     if [ "$ignored" = true ]; then
       ok "${repo#*/} is in ignored_repositories in $PROTECTIONS_REPO"
-    elif [ -n "$repo_override" ] && [ "${repo%%/*}" != "$OWNER" ]; then
+    elif ! $ours; then
       warn "${repo#*/} isn't in ignored_repositories in $PROTECTIONS_REPO. That doesn't matter outside $OWNER."
     else
       blocker "${repo#*/} isn't in ignored_repositories in $PROTECTIONS_REPO's $PROTECTIONS_CONFIG. Merge that change first, or the hourly run puts classic branch protection back, which would stop the App pushing."
     fi
   fi
+
+  # The final check creates these to show creating refs is blocked. One left
+  # over from an earlier run, whose clean-up was blocked, would make it fail.
+  local check_ref
+  for check_ref in "refs/heads/$CHECK_REF_NAME" "refs/tags/$CHECK_REF_NAME"; do
+    status=0
+    api "repos/$repo/git/${check_ref/refs/ref}" --silent >/dev/null || status=$?
+    case "$status" in
+      0) blocker "$check_ref already exists in $repo, probably left by an earlier run. The final check needs to try creating it. Delete it with:
+$(delete_hint "$check_ref")" ;;
+      2) ;;
+      *) die "Can't check whether $check_ref exists in $repo.
+$(last_error)" ;;
+    esac
+  done
 
   if [ "$is_admin" = true ]; then
     status=0
@@ -362,28 +392,28 @@ $(last_error)" ;;
 
   step "Checking existing rulesets"
   local rulesets
-  rulesets=$(api "repos/$repo/rulesets?includes_parents=false&per_page=100" --paginate --jq '.[] | {id, name, target}' | jq -s .) \
+  rulesets=$(api "repos/$repo/rulesets?includes_parents=true&per_page=100" --paginate --jq '.[] | {id, name, target, source_type, source}' | jq -s .) \
     || die "Can't list $repo's rulesets.
 $(last_error)"
   local branch_id tag_id count
   for name in "$BRANCH_RULESET" "$TAG_RULESET"; do
-    count=$(printf '%s' "$rulesets" | jq --arg name "$name" '[.[] | select(.name == $name)] | length')
+    count=$(printf '%s' "$rulesets" | jq --arg name "$name" '[.[] | select(.source_type == "Repository" and .name == $name)] | length')
     case "$count" in
       0) info "\"$name\" doesn't exist yet" ;;
       1) info "\"$name\" exists, and will be updated" ;;
       *) blocker "$count rulesets are named \"$name\". Delete all but one in $repo's settings, then run this again." ;;
     esac
   done
-  branch_id=$(printf '%s' "$rulesets" | jq -r --arg name "$BRANCH_RULESET" '[.[] | select(.name == $name)][0].id // ""')
-  tag_id=$(printf '%s' "$rulesets" | jq -r --arg name "$TAG_RULESET" '[.[] | select(.name == $name)][0].id // ""')
-  # Other rulesets can only add restrictions, so they can't weaken the lock.
-  # But one that blocks the App, such as one requiring pull requests, would
-  # stop distribution.
+  branch_id=$(printf '%s' "$rulesets" | jq -r --arg name "$BRANCH_RULESET" '[.[] | select(.source_type == "Repository" and .name == $name)][0].id // ""')
+  tag_id=$(printf '%s' "$rulesets" | jq -r --arg name "$TAG_RULESET" '[.[] | select(.source_type == "Repository" and .name == $name)][0].id // ""')
+  # Other rulesets, including the organisation's, can only add restrictions, so
+  # they can't weaken the lock. But one that blocks the App, such as one
+  # requiring pull requests, would stop distribution.
   local others
   others=$(printf '%s' "$rulesets" | jq -r --arg b "$BRANCH_RULESET" --arg t "$TAG_RULESET" \
-    '.[] | select(.name != $b and .name != $t) | "\(.id) \(.target): \(.name)"')
+    '.[] | select(.source_type != "Repository" or (.name != $b and .name != $t)) | "\(.id) \(.target), from \(.source_type) \(.source): \(.name)"')
   if [ -n "$others" ]; then
-    warn "$repo has other rulesets. They can't weaken the lock, but check none of them stops the App:
+    warn "Other rulesets apply to $repo. They can't weaken the lock, but check none of them stops the App, for example by requiring pull requests without the App as a bypass actor. Organisation rulesets aren't in the repository's settings:
 $(printf '%s\n' "$others" | indent)"
   else
     ok "No other rulesets"
@@ -449,7 +479,7 @@ $(last_error)"
   # ----------------------------------------------------------- checks ----
 
   step "Checking the lock"
-  local actual expected diff_out attempt can_bypass
+  local actual expected diff_out attempt can_bypass raw
   for kind in branch tag; do
     if [ "$kind" = branch ]; then
       name="$BRANCH_RULESET" id="$branch_id" spec="$branch_spec"
@@ -459,14 +489,18 @@ $(last_error)"
     expected=$(printf '%s' "$spec" | jq -S "$NORMALIZE")
     # A read straight after the write can still return the old value, so a
     # difference is retried before it counts.
+    # A failed read is retried too.
     for attempt in 1 2 3 4 5; do
-      actual=$(api "repos/$repo/rulesets/$id") || die "Can't read back ruleset $id, \"$name\".
-$(last_error)"
-      can_bypass=$(printf '%s' "$actual" | jq -r '.current_user_can_bypass // "unknown"')
-      actual=$(printf '%s' "$actual" | jq -S "$NORMALIZE")
-      [ "$actual" != "$expected" ] || break
+      actual="" can_bypass=""
+      if raw=$(api "repos/$repo/rulesets/$id"); then
+        can_bypass=$(printf '%s' "$raw" | jq -r '.current_user_can_bypass // "unknown"')
+        actual=$(printf '%s' "$raw" | jq -S "$NORMALIZE")
+        [ "$actual" != "$expected" ] || break
+      fi
       [ "$attempt" -eq 5 ] || sleep 2
     done
+    [ -n "$actual" ] || die "Can't read back ruleset $id, \"$name\".
+$(last_error)"
     if [ "$actual" != "$expected" ]; then
       diff_out=$(diff <(printf '%s\n' "$expected") <(printf '%s\n' "$actual") || true)
       die "Ruleset $id, \"$name\", isn't what this script set. Lines marked < are expected, > are what GitHub has:
