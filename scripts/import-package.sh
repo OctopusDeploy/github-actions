@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Imports an Action's old repository into imported/<package>, with its full
-# history, and opens the import pull request. Step 5 of the per-Action
+# history, and opens the import pull request. Step 8 of the per-Action
 # procedure in MAINTAINING.md.
 #
 # History is rewritten with git filter-repo so every commit's paths sit under
@@ -459,7 +459,7 @@ $(printf '%s\n' "$outside" | indent)"
 
   local body_file="$workdir/pr-body.md"
   cat >"$body_file" <<MSG
-Imports [\`$source_repo\`](https://github.com/$source_repo) into \`$package_path\` with its full history. Step 5 of the per-Action procedure.
+Imports [\`$source_repo\`](https://github.com/$source_repo) into \`$package_path\` with its full history. Step 8 of the per-Action procedure in [\`MAINTAINING.md\`](https://github.com/OctopusDeploy/github-actions/blob/main/MAINTAINING.md#moving-an-action-in).
 
 > [!WARNING]
 > Merge this with \`merge-import\`, not the merge button. It needs a merge commit: squash merging collapses all $commit_count commits into one, and the history is lost without any visible change to the files.

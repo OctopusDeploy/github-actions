@@ -1,0 +1,4 @@
+# Both teams own the whole repository, and an approval from either one counts.
+# There are no per-package owners: every package follows the same process, and
+# branch protection needs a code owner's approval on every pull request.
+* @OctopusDeploy/team-devex @OctopusDeploy/team-big-mouth-billy-bass

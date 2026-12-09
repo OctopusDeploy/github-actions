@@ -919,7 +919,7 @@ function todo(name, notesFile, todoFile, buildLog) {
       "The old repository had no workflow test, so there's nothing to port. Don't add a placeholder: CI skips a package without one. List it on the test-gap ticket below.",
     );
   }
-  tests.push('Raise or update the Linear ticket for the missing test levels (step 12).');
+  tests.push('Raise or update the Linear ticket for the missing test levels (step 17).');
   section('Tests', tests);
 
   /** @type {string[]} */
@@ -937,6 +937,7 @@ function todo(name, notesFile, todoFile, buildLog) {
     ),
     ...notes.readmeLinks.map((finding) => `${at(finding)}: links to \`${finding.text}\`, ${finding.why}.`),
   );
+  readme.push(`In the root \`README.md\`, change this Action's Source to a link to \`packages/${name}\`.`);
   section('README', readme);
 
   /** @type {string[]} */
@@ -970,7 +971,7 @@ function todo(name, notesFile, todoFile, buildLog) {
         `\`${file}\` imports \`${dependency}\`, which the old \`package.json\` didn't declare: it was installed only because another dependency needs it. Add it to \`dependencies\`, at the version the old \`dist/\` bundled, or ESLint fails.`,
     ),
     ...notes.rootWins.map((entry) => `${entry}. Check the package works with the root's version.`),
-    'Remove what Knip found that step 3 left behind, if anything.',
+    'Remove what Knip found that step 4 left behind, if anything.',
   ]);
 
   section('Finish', [
