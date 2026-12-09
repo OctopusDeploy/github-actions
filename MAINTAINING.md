@@ -64,7 +64,7 @@ Release Please config is in `release-please-config.json`, and each package's cur
 - The distribution repository holds exactly `action.yml`, `README.md`, `CHANGELOG.md`, `LICENSE` and `dist/`, and the README starts with the banner pointing here.
 - `vX.Y.Z`, `vX.Y` and `vX` point at the `Release vX.Y.Z` commit, unless it's a backport.
 - The GitHub release is published and marked latest, unless it's a backport.
-- If the package has a workflow test, the smoke test ran against `@vX` and passed: the run has a `Smoke test / Smoke test (<package>)` job that succeeded. A run that only warns that the package has no smoke test tested nothing. If the conversion's `TODO.md` listed a workflow test to port, it wasn't ported: port it and release again. If the old repository had none, check the package is on its test-gap ticket.
+- If the package has a workflow test, the smoke test ran against `@vX` and passed: the run has a job ending `Smoke test / Smoke test (<package>)` that succeeded. A run that only warns that the package has no smoke test tested nothing. If the conversion's `TODO.md` listed a workflow test to port, it wasn't ported: port it and release again. If the old repository had none, check the package is on its test-gap ticket.
 - [Marketplace](https://github.com/marketplace?type=actions&query=octopusdeploy) shows the new version.
 
 ```bash
