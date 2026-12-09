@@ -9,22 +9,71 @@ on:
 permissions:
   contents: read
 
-# Never cancel a run part way through a release. A waiting run can replace an
-# older waiting one, because each run reads the latest main.
-concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: false
-
 jobs:
   release-please:
     name: Release Please
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # RELEASE_PLEASE_GITHUB_TOKEN is a secret of this environment, which only
+    # main can use, so a workflow changed on another branch can't read it.
+    environment: Release Please
+    # Never cancel a run part way through a release. A waiting run can replace
+    # an older waiting one, because each run reads the latest main. Only this
+    # job, so a distribution or smoke test doesn't hold up the next run.
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
+    outputs:
+      tags: ${{ steps.tags.outputs.tags }}
     steps:
       # The dedicated token, not GITHUB_TOKEN: GitHub doesn't start workflows
-      # for PRs and releases that GITHUB_TOKEN creates. Release PRs need
-      # test.yml to pass, and a published release starts distribute-release.yml.
+      # for PRs that GITHUB_TOKEN creates, and release PRs need test.yml to
+      # pass. Its account, team-github-bot, is also the only one the tag
+      # ruleset lets create release tags.
       - name: Create releases and update release PRs
+        id: release
         uses: googleapis/release-please-action@v5.0.0
         with:
           token: ${{ secrets.RELEASE_PLEASE_GITHUB_TOKEN }}
+
+      # Release Please gives each release's tag as <path>--tag_name, such as
+      # packages/await-task-action--tag_name, and lists the paths in
+      # paths_released. It creates releases before it updates release PRs, so
+      # this still runs if the PRs fail, and their releases get distributed.
+      - name: List the release tags
+        id: tags
+        if: ${{ !cancelled() && steps.release.outcome != 'skipped' }}
+        env:
+          OUTPUTS: ${{ toJSON(steps.release.outputs) }}
+        run: |
+          tags=$(jq -c '. as $out | [(.paths_released // "[]") | fromjson[] | $out[. + "--tag_name"]]' <<<"$OUTPUTS")
+          echo "tags=$tags" >>"$GITHUB_OUTPUT"
+          echo "Releases created: $tags"
+
+  # One job per release, so a failed distribution re-runs on its own with
+  # Re-run failed jobs. It runs as part of this run, so GitHub emails a failure
+  # to whoever merged the release PR.
+  distribute:
+    name: Distribute ${{ matrix.tag }}
+    needs: release-please
+    # Only when there's at least one tag, since a matrix can't be empty. Even if
+    # Release Please failed after creating releases, so they still go out.
+    if: ${{ !cancelled() && startsWith(needs.release-please.outputs.tags, '["') }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: ${{ fromJSON(needs.release-please.outputs.tags) }}
+    uses: ./.github/workflows/distribute-release.yml
+    with:
+      tag: ${{ matrix.tag }}
+    # The App's key only exists in the Distribution environment. A called
+    # workflow still only gets the secrets its caller names, but only the job
+    # that uses that environment gets the value. The others are for the smoke
+    # test's Octopus Server. Never RELEASE_PLEASE_GITHUB_TOKEN.
+    secrets:
+      ACTIONS_DISTRIBUTION_APP_PRIVATE_KEY: ${{ secrets.ACTIONS_DISTRIBUTION_APP_PRIVATE_KEY }}
+      DB_IMAGE_SA_PASSWORD: ${{ secrets.DB_IMAGE_SA_PASSWORD }}
+      OD_IMAGE_ADMIN_API_KEY: ${{ secrets.OD_IMAGE_ADMIN_API_KEY }}
+      OCTOPUS_SERVER_BASE64_LICENSE: ${{ secrets.OCTOPUS_SERVER_BASE64_LICENSE }}

@@ -3,11 +3,33 @@ name: Distribute Release
 # Publishes a monorepo release to its distribution repository,
 # OctopusDeploy/<package>, which is what `uses: OctopusDeploy/<package>@vN`
 # runs. The git work is in scripts/distribute-release.sh.
+#
+# release-please.yml calls this for each release it creates. Run it by hand from
+# main to distribute a release again. It never runs from a tag or another
+# branch: the Distribution environment only allows main.
 
 on:
-  release:
-    types:
-      - published
+  workflow_call:
+    inputs:
+      tag:
+        description: The monorepo release to distribute, such as await-task-action-v4.1.0
+        required: true
+        type: string
+    # A called workflow only gets the secrets its caller names, even an
+    # environment's. Required, so a caller that leaves one out fails the run
+    # rather than running with an empty secret.
+    secrets:
+      # The App's key. Only the distribute job, which uses the Distribution
+      # environment, gets its value.
+      ACTIONS_DISTRIBUTION_APP_PRIVATE_KEY:
+        required: true
+      # For the Octopus Server that a package's smoke test may need.
+      DB_IMAGE_SA_PASSWORD:
+        required: true
+      OD_IMAGE_ADMIN_API_KEY:
+        required: true
+      OCTOPUS_SERVER_BASE64_LICENSE:
+        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -19,7 +41,7 @@ permissions:
   contents: read
 
 env:
-  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+  TAG: ${{ inputs.tag }}
 
 jobs:
   parse:
@@ -57,14 +79,16 @@ jobs:
         run: node tools/scripts/distribute-release.mjs parse "$TAG" source
 
       # Only code that's on the default branch went through a PR and a green
-      # build, so only that can reach a distribution repository. A manual run
-      # has to start from the default branch too, so it runs reviewed scripts.
+      # build, so only that can reach a distribution repository. The
+      # Distribution environment is what enforces the run's own ref, since a
+      # branch's copy of this workflow can drop this step. These checks fail
+      # early, and catch a manual run that names a tag that isn't on main.
       - name: Check the release is on the default branch
         env:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+          if [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
             echo "::error::Run this workflow from $DEFAULT_BRANCH, not $GITHUB_REF_NAME."
             exit 1
           fi
@@ -94,14 +118,17 @@ jobs:
     needs: parse
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # The App's key is a secret of this environment, which only main and
-    # *-v* tags can use, so a workflow changed on another branch can't read it.
+    # The App's key is a secret of this environment, which only main can use,
+    # so a workflow changed on another branch, or run from a tag, can't read
+    # it. A called workflow's job runs with its caller's ref.
     environment: Distribution
     # One at a time per distribution repository, so two releases can't race to
     # move the same tags. A third release waiting for the same repository
-    # replaces the second: run this workflow again for that one by hand.
+    # replaces the second: run this workflow again for that one by hand. Not
+    # github.workflow, which is the caller's name when release-please.yml calls
+    # this, so a manual run wouldn't wait for a called one.
     concurrency:
-      group: ${{ github.workflow }}-${{ needs.parse.outputs.package }}
+      group: distribute-release-${{ needs.parse.outputs.package }}
       cancel-in-progress: false
     env:
       PACKAGE: ${{ needs.parse.outputs.package }}
