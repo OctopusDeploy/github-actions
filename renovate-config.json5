@@ -9,6 +9,11 @@
   allowShellExecutorForPostUpgradeCommands: true,
   allowedCommands: ['^npm ci --ignore-scripts && npm run build$'],
 
+  // main requires branches to be up to date, but team-github-bot only has write here, which can't read branch
+  // protection. Without that, Renovate only rebases its auto-merge pull requests when main moves. Rebase them all, so a
+  // pull request waiting for review is ready to merge.
+  rebaseWhen: 'behind-base-branch',
+
   packageRules: [
     {
       // `engines.node` is the minimum Node.js version for working here, not a dependency. The preset pins every
