@@ -38,9 +38,11 @@ jobs:
 
       # Release Please gives each release's tag as <path>--tag_name, such as
       # packages/await-task-action--tag_name, and lists the paths in
-      # paths_released.
+      # paths_released. It creates releases before it updates release PRs, so
+      # this still runs if the PRs fail, and their releases get distributed.
       - name: List the release tags
         id: tags
+        if: ${{ !cancelled() && steps.release.outcome != 'skipped' }}
         env:
           OUTPUTS: ${{ toJSON(steps.release.outputs) }}
         run: |
@@ -54,8 +56,9 @@ jobs:
   distribute:
     name: Distribute ${{ matrix.tag }}
     needs: release-please
-    # Only when there's at least one tag, since a matrix can't be empty.
-    if: startsWith(needs.release-please.outputs.tags, '["')
+    # Only when there's at least one tag, since a matrix can't be empty. Even if
+    # Release Please failed after creating releases, so they still go out.
+    if: ${{ !cancelled() && startsWith(needs.release-please.outputs.tags, '["') }}
     permissions:
       contents: read
     strategy:
@@ -65,9 +68,12 @@ jobs:
     uses: ./.github/workflows/distribute-release.yml
     with:
       tag: ${{ matrix.tag }}
-    # For the smoke test's Octopus Server. Not RELEASE_PLEASE_GITHUB_TOKEN, and
-    # not the App's key, which is a secret of the Distribution environment.
+    # The App's key only exists in the Distribution environment. A called
+    # workflow still only gets the secrets its caller names, but only the job
+    # that uses that environment gets the value. The others are for the smoke
+    # test's Octopus Server. Never RELEASE_PLEASE_GITHUB_TOKEN.
     secrets:
+      ACTIONS_DISTRIBUTION_APP_PRIVATE_KEY: ${{ secrets.ACTIONS_DISTRIBUTION_APP_PRIVATE_KEY }}
       DB_IMAGE_SA_PASSWORD: ${{ secrets.DB_IMAGE_SA_PASSWORD }}
       OD_IMAGE_ADMIN_API_KEY: ${{ secrets.OD_IMAGE_ADMIN_API_KEY }}
       OCTOPUS_SERVER_BASE64_LICENSE: ${{ secrets.OCTOPUS_SERVER_BASE64_LICENSE }}

@@ -15,9 +15,15 @@ on:
         description: The monorepo release to distribute, such as await-task-action-v4.1.0
         required: true
         type: string
-    # For the Octopus Server that a package's smoke test may need. A called
-    # workflow only gets the secrets its caller passes.
+    # A called workflow only gets the secrets its caller names, even an
+    # environment's. Required, so a caller that leaves one out fails the run
+    # rather than running with an empty secret.
     secrets:
+      # The App's key. Only the distribute job, which uses the Distribution
+      # environment, gets its value.
+      ACTIONS_DISTRIBUTION_APP_PRIVATE_KEY:
+        required: true
+      # For the Octopus Server that a package's smoke test may need.
       DB_IMAGE_SA_PASSWORD:
         required: true
       OD_IMAGE_ADMIN_API_KEY:
