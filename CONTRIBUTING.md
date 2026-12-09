@@ -12,7 +12,7 @@ For a bug, include the Action and version, the workflow step with its inputs, th
 
 ## Set up
 
-Requires Node.js 24 (`.nvmrc`). Run `npm install` at the root. It installs every package's dependencies, and the shared devDependencies are hoisted to the root.
+Requires Node.js 24 (`.nvmrc`). Run `npm install` at the root. It installs every package's dependencies, and the shared devDependencies which are declared in the root `package.json`.
 
 | Script                               | Does                                                                     |
 | ------------------------------------ | ------------------------------------------------------------------------ |
@@ -153,7 +153,9 @@ GitHub doesn't give secrets to a pull request from a fork, so it can't start an 
 ## Pull requests
 
 - Keep a pull request to one change. Changing several Actions in one pull request is fine when it's the same change, such as a shared fix.
-- The title must follow [Conventional Commits](https://www.conventionalcommits.org/), and `Validate PR title` checks it. Pull requests are squash merged, so the title becomes the commit message on `main`, and Release Please reads it to decide each Action's next version and to write its changelog:
+- The title must follow [Conventional Commits](https://www.conventionalcommits.org/), and `Validate PR title` checks it. Pull requests are squash merged, so the title becomes the commit message on `main`, and Release Please reads it to decide each Action's next version and to write its changelog.
+
+  Examples:
 
   | Title                                       | Release                       |
   | ------------------------------------------- | ----------------------------- |
