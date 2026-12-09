@@ -1,0 +1,16 @@
+# Approves the Renovate PRs the shared preset opts in to auto-merge, and withdraws the approval if anyone else pushes.
+# The shared workflow checks the actor and branch, so this runs on every PR and skips the rest.
+name: Renovate approve
+
+on:
+  pull_request:
+    types: [synchronize, auto_merge_enabled]
+
+permissions:
+  contents: read
+
+jobs:
+  renovate-approve:
+    uses: OctopusDeploy/team-bmbb-renovate-config/.github/workflows/renovate-approve.yml@main
+    permissions:
+      pull-requests: write

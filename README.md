@@ -40,7 +40,7 @@ Source says where each Action's code is: `packages/<action>` once it has moved i
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) to set up, build and test the Actions, and to open a pull request. [MAINTAINING.md](MAINTAINING.md) is for the Octopus team: releases, distribution, fork pull requests and moving an Action in.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) to set up, build and test the Actions, and to open a pull request. [MAINTAINING.md](MAINTAINING.md) is for the Octopus team: releases, distribution, fork pull requests, dependency updates and moving an Action in.
 
 ## License
 
