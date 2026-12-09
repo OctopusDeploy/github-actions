@@ -1,6 +1,6 @@
 # Maintaining
 
-For the Octopus team. [CONTRIBUTING.md](CONTRIBUTING.md) covers building, testing and opening a pull request. This covers what happens after that: releases, distribution, fork pull requests, the Octopus Server image, failed nightly runs and moving an Action in.
+For the Octopus team. [CONTRIBUTING.md](CONTRIBUTING.md) covers building, testing and opening a pull request. This covers what happens after that: releases, distribution, fork pull requests, dependency updates, the Octopus Server image, failed nightly runs and moving an Action in.
 
 The [project plan](https://confluence.hq.octopus.com/wiki/spaces/RND/pages/4910612986/Project+plan+Convert+GitHub+Actions+to+a+monorepo) has the design and the reasons for it.
 
@@ -113,6 +113,17 @@ To run the full tests, push the contributor's commits to a branch here and open 
 5. Close the original pull request with a link to the merged one, and thank the contributor.
 
 If the contributor pushes more commits, review them and push again to the same branch. If a fork pull request only changes packages that don't need a server, it runs every test it needs and merges as usual.
+
+## Dependencies
+
+[Renovate](https://docs.renovatebot.com/) runs nightly at 3am Brisbane time, and on demand, through `.github/workflows/renovate.yml`. That and `.github/workflows/renovate-approve.yml` only call the team's shared workflows in [`OctopusDeploy/team-bmbb-renovate-config`](https://github.com/OctopusDeploy/team-bmbb-renovate-config), which also holds the dependency policy: the 2-day minimum release age, grouping and which updates auto-merge. Change the policy there, not here.
+
+- `renovate-config.json5` extends the shared `github-action.json5` preset. Anything only this repository needs goes in `renovate-config.json5`.
+- To see what Renovate would do without it creating branches or PRs, run the `Renovate` workflow by hand with **Dry run** ticked. Its log lists the updates it found. Only one Renovate run works at a time: one started during another waits for it.
+- Renovate doesn't update the Node.js version (`.nvmrc`, the `--target=node24` in each package's `build` script and `runs: using:` in each `action.yml`), and skips `@types/node` majors. Move a Node.js major by hand, with `@types/node`, in one PR.
+- Renovate updates a dependency in every `package.json` that uses it in one PR. Updates to a package's `dependencies` are `fix(deps):`, so Release Please then opens a release PR for each package it changed. Root devDependency and workflow updates are `chore(deps):` and don't release anything.
+- After each npm update, Renovate runs `npm ci --ignore-scripts && npm run build` in the PR. The root `build` script builds every package, so the PR commits every changed `dist/index.js` and passes the `static` job's `dist/` check. Presets can't allow commands, so `allowedCommands` in `renovate-config.json5` allows exactly that command. If the preset's command changes, update `allowedCommands` to match, or Renovate PRs fail.
+- Renovate runs as `team-github-bot` with the `RENOVATE_GITHUB_TOKEN` secret. `renovate-approve.yml` approves the PRs Renovate opted in to auto-merge, and withdraws the approval if anyone else pushes. Set the `RENOVATE_AUTOMERGE_PAUSED` organisation variable to `true` to stop new approvals, as described in the shared repository's README.
 
 ## Pinning the Octopus Server image
 

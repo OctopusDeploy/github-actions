@@ -1,4 +1,4 @@
-# Runs the team's shared Renovate workflow against this repository, with the config in renovate-config.js.
+# Runs the team's shared Renovate workflow against this repository, with the config in renovate-config.json5.
 name: Renovate
 
 on:
@@ -26,6 +26,7 @@ jobs:
     permissions:
       contents: read
     with:
+      configuration-file: renovate-config.json5
       # Scheduled runs have no inputs, so this is false for them.
       dry-run: ${{ inputs.dry-run == true }}
     secrets:
