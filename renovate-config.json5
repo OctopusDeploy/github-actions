@@ -18,6 +18,14 @@
       rangeStrategy: 'replace',
     },
     {
+      // The tools that build dist/. An update can change every package's dist/index.js, which ships with the next
+      // release, so it needs a releasing title or `Validate PR title` fails it. A `fix(deps):` title only releases
+      // the packages whose dist/ changed: Release Please doesn't release the root.
+      matchDepTypes: ['devDependencies'],
+      matchPackageNames: ['esbuild', 'typescript'],
+      semanticCommitType: 'fix',
+    },
+    {
       // Renovate doesn't track the Node.js version here: .nvmrc, `--target=node24` and `runs: using:` aren't
       // dependencies it updates. So the preset's Node.js major group would only move @types/node, to types for a
       // runtime the actions don't use. Move Node.js majors by hand, @types/node with them.

@@ -28,3 +28,27 @@ jobs:
       - uses: amannn/action-semantic-pull-request@v6.1.4
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      # Consumers run the committed dist/index.js, so a dist/ change ships with
+      # the package's next release whatever the title says. Its title has to
+      # make a release, so the change is released and in the changelog. This
+      # reruns on every push, so it also sees dist/ that Renovate rebuilds.
+      - name: Check out code
+        uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6.5.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Check a dist/ change makes a release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" \
+            --jq '.[] | .filename, .previous_filename // empty' \
+            | node scripts/check-dist-release-type.mjs --title "$PR_TITLE"
