@@ -1,0 +1,190 @@
+# Maintaining
+
+For the Octopus team. [CONTRIBUTING.md](CONTRIBUTING.md) covers building, testing and opening a pull request. This covers what happens after that: releases, distribution, fork pull requests, the Octopus Server image, failed nightly runs and moving an Action in.
+
+The [project plan](https://confluence.hq.octopus.com/wiki/spaces/RND/pages/4910612986/Project+plan+Convert+GitHub+Actions+to+a+monorepo) has the design and the reasons for it.
+
+## Repository controls
+
+| Control                                                                                                    | What it does                                                                                                                                                                                                                                                                                          |
+| ---------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Branch protection on `main`                                                                                | A pull request with one approval from a code owner, admins included. Required checks `All checks passed`, `Validate PR title` and `CodeQL`, with branches up to date. Applied every hour from our team config in [GithubBranchProtections](https://github.com/OctopusDeploy/GithubBranchProtections). |
+| Merge settings                                                                                             | Squash only, with the pull request title as the commit message. Auto-merge allowed. Branches deleted on merge.                                                                                                                                                                                        |
+| [Restrict tag operations](https://github.com/OctopusDeploy/github-actions/settings/rules/28981088) ruleset | Nobody can create, move or delete a tag, except `team-github-bot`, the account Release Please creates releases as. So every release tag is one Release Please made on `main`.                                                                                                                         |
+| `Distribution` environment                                                                                 | Holds `ACTIONS_DISTRIBUTION_APP_PRIVATE_KEY`. Only `main` and tags matching `*-v*` can use it, so a workflow changed on another branch can't read it.                                                                                                                                                 |
+| Distribution repositories                                                                                  | Branch and tag rulesets block every change, except from the `Actions Distribution` GitHub App. Issues and GitHub Actions are disabled.                                                                                                                                                                |
+
+Credentials:
+
+| Name                                                                              | Kind                    | Used by                                                                                                    |
+| --------------------------------------------------------------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `ACTIONS_DISTRIBUTION_APP_CLIENT_ID`, `ACTIONS_DISTRIBUTION_APP_PRIVATE_KEY`      | Variable, secret        | `distribute-release.yml`                                                                                   |
+| `RELEASE_PLEASE_GITHUB_TOKEN`                                                     | Secret                  | `release-please.yml`                                                                                       |
+| `RENOVATE_GITHUB_TOKEN`                                                           | Secret                  | Renovate                                                                                                   |
+| `DB_IMAGE_SA_PASSWORD`, `OD_IMAGE_ADMIN_API_KEY`, `OCTOPUS_SERVER_BASE64_LICENSE` | Secrets                 | `test.yml` and `smoke-test.yml`                                                                            |
+| `OCTOPUS_SERVER_TAG`                                                              | Variable, usually unset | `test.yml` and `smoke-test.yml`. See [Pinning the Octopus Server image](#pinning-the-octopus-server-image) |
+
+SecOps created the App and both `team-github-bot` tokens. Their credentials are in the `Actions Distribution - Github App Credentials` item in the Team Devex 1Password vault.
+
+## Releasing
+
+1. Pull requests merge to `main` with [Conventional Commit](https://www.conventionalcommits.org/) titles. See [Pull requests](CONTRIBUTING.md#pull-requests).
+2. `.github/workflows/release-please.yml` runs [Release Please](https://github.com/googleapis/release-please) on every push to `main`. It opens or updates a release pull request, `chore(main): release <package> X.Y.Z`, for each package with releasable changes.
+3. Review the release pull request: the version, the `CHANGELOG.md` entry, and the `@vN` lines in `README.md` and `smoke-test/action.yml` if it's a major. You can edit the changelog in the pull request before merging. Approve and merge it. `All checks passed` runs every test level for that package first.
+4. On that push, Release Please creates the `<package>-vX.Y.Z` tag and GitHub release.
+5. The published release starts `distribute-release.yml`, which publishes it to `OctopusDeploy/<package>` and then runs the package's smoke test. See [Distribution](#distribution).
+6. Check the run passed. For a package's first release from this repository, or after a change to the release workflows, also [check the distribution](#checking-a-distribution).
+
+Release Please config is in `release-please-config.json`, and each package's current version in `.release-please-manifest.json`.
+
+- Each package gets its own release pull request, so one Action's release doesn't wait for another's. Tags are `<package>-vX.Y.Z`, the format `import-package.sh` gives the imported tags, so Release Please finds each package's last release.
+- The version bump comes from the titles of the pull requests merged since the last release that change files under `packages/<package>/`. A shared change, such as a dependency bump, opens one release pull request per package it touches. Branches must be up to date, so after merging one, any other open pull requests will be updated. Wait for the CI checks to complete before merging the next one.
+- Only Action packages are listed. A shared package such as `test-fixtures` is never released. `convert-package.sh` registers a package when it converts it, and `scripts/release-please-config.test.mjs` fails if an Action is missing or anything else is listed.
+- Each package's `README.md` is in its `extra-files`, and so is `smoke-test/action.yml` if it has a workflow test. Each of the package's own `uses: OctopusDeploy/<package>@vN` lines ends with `# x-release-please-major`, and Release Please updates the major on those lines in the release pull request. The comment has to be on the line itself: a block annotation would change every number in it. It can't go on any other line, such as `@v4.0.8` or another Action's `uses:`, because Release Please would change the wrong number, and the test fails if it does.
+- The workflow uses `RELEASE_PLEASE_GITHUB_TOKEN` rather than `GITHUB_TOKEN`, because GitHub doesn't start workflows for pull requests and releases that `GITHUB_TOKEN` creates.
+- It doesn't use the `node-workspace` plugin. A release pull request bumps the version in the package's `package.json` but not in the root `package-lock.json`. `npm ci` accepts that, and the next `npm install` updates the lockfile. By default the plugin merges every package's release pull request into one. Even without that, its lockfile change would make every package affected, so each release pull request would test all of them.
+- Don't create tags or releases by hand. The tag ruleset stops you, and a release that Release Please didn't make would confuse its next run.
+- There's no rollback. If a release breaks an Action, fix forward with a new release.
+
+## Distribution
+
+`.github/workflows/distribute-release.yml` publishes each release to its distribution repository, `OctopusDeploy/<package>`, which is what `uses: OctopusDeploy/<package>@vN` runs. It starts when a release is published, or by hand with a monorepo release tag, such as `await-task-action-v4.1.0`. The git work is in `scripts/distribute-release.sh`.
+
+- It commits exactly `action.yml`, `README.md`, `CHANGELOG.md`, `LICENSE` and `dist/` as `Release vX.Y.Z`, without the README's `# x-release-please-major` comments. The commit goes on the default branch if it's the repository's highest release. A backport follows the release before it, and is only reachable from its tags. A backport onto a release from before this repository fails before pushing anything: that release still has the old `.github/workflows/`, which the App can't delete. None of the old repositories has ever shipped a backport.
+- It creates `vX.Y.Z`, and moves `vX.Y` and `vX` only if this release is the highest in their line, so a backport never pulls a floating tag backwards and other majors are never touched. The branch and tags change in one atomic push, so a failed run changes nothing.
+- It creates a full GitHub release with the monorepo release's notes, marked latest only if it's the highest version, then calls `smoke-test.yml` for the package's major. Marketplace picks up the new release from there. Smoke tests only cover each package's current major, so after a backport to an older major the smoke test tests nothing and warns.
+- It pushes with a token from the `Actions Distribution` GitHub App, limited to that repository's contents. It can't change workflow files, so the old `.github/workflows/` must be removed from the default branch with a pull request before the first release. If it's still there, the run fails before pushing anything.
+- Only reviewed code can be distributed. The release tag must be on `main`, and a manual run must start from `main`. The scripts always come from the workflow's own commit, not from the release.
+- One run at a time per distribution repository. If a third release for the same repository is waiting, it replaces the second, and the second has to be [run again by hand](#re-running-a-distribution).
+
+### Checking a distribution
+
+- The distribution repository holds exactly `action.yml`, `README.md`, `CHANGELOG.md`, `LICENSE` and `dist/`, and the README starts with the banner pointing here.
+- `vX.Y.Z`, `vX.Y` and `vX` point at the `Release vX.Y.Z` commit, unless it's a backport.
+- The GitHub release is published and marked latest, unless it's a backport.
+- The smoke test passed against `@vX`.
+- [Marketplace](https://github.com/marketplace?type=actions&query=octopusdeploy) shows the new version.
+
+```bash
+gh api repos/OctopusDeploy/<package>/git/matching-refs/tags/v<major> --jq '.[] | "\(.ref) \(.object.sha)"'
+gh release view --repo OctopusDeploy/<package>
+```
+
+### Re-running a distribution
+
+Re-run a distribution when its run failed, when it was replaced by a later release while waiting, or when the smoke test failed for a reason that has since been fixed outside the release, such as the server image.
+
+- If the run failed, open it and use **Re-run failed jobs**.
+- Otherwise, run it from `main` with the monorepo release tag:
+
+  ```bash
+  gh workflow run distribute-release.yml --repo OctopusDeploy/github-actions --ref main -f tag=<package>-vX.Y.Z
+  ```
+
+Running it again for the same release changes nothing, or finishes what an earlier run didn't. It fails if `vX.Y.Z` already exists in the distribution repository with other files. Don't try to change a published release: release a new version instead.
+
+To re-run only the smoke test, run `smoke-test.yml` for the package:
+
+```bash
+gh workflow run smoke-test.yml --repo OctopusDeploy/github-actions --ref main -f package=<package>
+```
+
+## Pull requests from a fork
+
+GitHub gives no secrets to a pull request from a fork, so it runs `static` and `local-tests` only. If it changes a package whose tests need an Octopus Server, `All checks passed` fails and the pull request can't merge. Never work around this with `pull_request_target`, which would run the fork's code with our secrets.
+
+To run the full tests, push the contributor's commits to a branch here and open a pull request from it:
+
+1. Review every change first, especially to `.github/`, `scripts/`, `package.json` scripts, test setup and fixtures. Once it's in this repository, its workflows run with the test server's secrets.
+2. Check out the pull request and push it to a branch here:
+
+   ```bash
+   gh pr checkout <number> --repo OctopusDeploy/github-actions
+   git push origin HEAD:refs/heads/fork-pr/<number>
+   ```
+
+3. Open a pull request from that branch, with the same title, linking the original:
+
+   ```bash
+   gh pr create --repo OctopusDeploy/github-actions --head fork-pr/<number> --title "<original title>" --body "Runs the full tests for #<number>, from a fork."
+   ```
+
+4. Someone other than you approves it, as with any pull request. When it's green, squash merge it. The squash commit's message body is blank by default, so check it has a `Co-authored-by: <name> <email>` line for each contributor, and add any that's missing. Otherwise only you are credited on `main`.
+5. Close the original pull request with a link to the merged one, and thank the contributor.
+
+If the contributor pushes more commits, review them and push again to the same branch. If a fork pull request only changes packages that don't need a server, it runs every test it needs and merges as usual.
+
+## Pinning the Octopus Server image
+
+Integration, workflow and smoke tests run against `octopusdeploy/octopusdeploy:latest`, so a server regression can turn every server-backed pull request red. If that happens, pin the image to the last good version until the server is fixed. The `OCTOPUS_SERVER_TAG` repository variable sets the tag for both `test.yml` and `smoke-test.yml`.
+
+1. Find the last good version. Compare the date the failures started with the [image tags](https://hub.docker.com/r/octopusdeploy/octopusdeploy/tags), and pick a full version tag, such as `2025.4.1234`, not a floating one.
+2. Pin it:
+
+   ```bash
+   gh variable set OCTOPUS_SERVER_TAG --repo OctopusDeploy/github-actions --body <version>
+   ```
+
+3. Re-run the failed jobs to confirm the pin fixes them.
+4. Report the regression to the team that owns it, and raise a Linear ticket to remove the pin, linking the report.
+5. When a fixed server is released, remove the pin, and check the next nightly `test.yml` run passes:
+
+   ```bash
+   gh variable delete OCTOPUS_SERVER_TAG --repo OctopusDeploy/github-actions
+   ```
+
+Pin only temporarily. While it's pinned, nothing tests against the latest server.
+
+## Failed nightly runs
+
+Two workflows run nightly for every package:
+
+| Workflow         | Runs at                  | Tests                                                                     |
+| ---------------- | ------------------------ | ------------------------------------------------------------------------- |
+| `test.yml`       | 19:00 UTC (5am Brisbane) | Every test level for every package, from `main`                           |
+| `smoke-test.yml` | 20:00 UTC (6am Brisbane) | Every package's current major, as published: `OctopusDeploy/<package>@vN` |
+
+They don't send alerts. A failure shows up in the team's daily [RepositoryHealthReport](https://github.com/OctopusDeploy/RepositoryHealthReport) at 22:00 UTC (8am Brisbane), Sunday to Thursday, under failing scheduled builds. The report looks at each workflow's most recent completed scheduled run.
+
+1. Open the failed run and find the failing jobs.
+2. Use **Re-run failed jobs** on that run, to rule out a flaky failure. A passing re-run of the scheduled run clears it from the report. A new manual run doesn't, because it isn't a scheduled run.
+3. If it fails again, work out where the problem is:
+
+   | Symptom                                                                                    | Likely cause                                                                             | Fix                                                                                                                                          |
+   | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+   | Server-backed packages fail together, and `Wait for Octopus Server` or fixture setup fails | A server regression in `latest`                                                          | [Pin the server image](#pinning-the-octopus-server-image)                                                                                    |
+   | `test.yml` fails for one package, with no change to it                                     | Something outside the repository changed, such as a dependency or an API                 | Fix it in a pull request, which releases the package as usual                                                                                |
+   | `smoke-test.yml` fails but `test.yml` passes for the same package                          | The published release differs from `main`, or a floating tag points at the wrong release | [Check the distribution](#checking-a-distribution). Fix forward with a new release, or [re-run the distribution](#re-running-a-distribution) |
+   | `static` fails                                                                             | `main` doesn't build, or `dist/` is stale                                                | Fix it in a pull request straight away. Every pull request fails until it's fixed                                                            |
+
+4. Raise a Linear ticket for anything that isn't fixed the same day, and post in the team Slack channel if it blocks pull requests.
+
+## Moving an Action in
+
+One person takes an Action through every step, with Claude doing the scripted and TODO work. A person approves and merges every pull request, and each one needs a second person's approval.
+
+The scripts print their usage with `--help`. Each one has a `--dry-run` that checks everything and changes nothing, and it's worth running first.
+
+| #   | Step                                                                                                                                                                                                                                                                                                                                                                                                                                             | Done when                                                                                                                     |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **Pre-flight:** if you aren't in one of the team admin groups, ask an L4 for admin on `github-actions` and the repository you're moving.                                                                                                                                                                                                                                                                                                         | You have admin on both.                                                                                                       |
+| 2   | **Pre-flight:** merge any open Release Please pull request in the old repository.                                                                                                                                                                                                                                                                                                                                                                | No open release pull request, so CHANGELOG links point to the right place.                                                    |
+| 3   | **Pre-flight:** review open issues and pull requests. Close those that are out of date, and note those to transfer.                                                                                                                                                                                                                                                                                                                              | Transfer list recorded on the ticket.                                                                                         |
+| 4   | **Pre-flight:** run [Knip](https://knip.dev/), then merge a `chore:` pull request in the old repository removing unused dependencies and dead files.                                                                                                                                                                                                                                                                                             | Knip is clean, or exceptions are noted. No release triggered.                                                                 |
+| 5   | **Pre-flight:** merge a `ci:` pull request in the old repository that removes `.github/workflows/`. The App can't change workflow files, so its first release can't delete them. Do this just before the lock: after it, the branch ruleset rejects every push but the App's.                                                                                                                                                                    | `.github/workflows/` is gone from the default branch. No release triggered.                                                   |
+| 6   | **Lock** the old repository: add the branch and tag rulesets, move it to `ignored_repositories` in our GithubBranchProtections config, delete its classic `main` protection, and disable GitHub Actions for it, so its scheduled workflows and Renovate stop before they start failing.                                                                                                                                                          | A direct push by a maintainer is rejected. Actions is disabled.                                                               |
+| 7   | **Import:** add yourself as a bypass in the [Restrict tag operations](https://github.com/OctopusDeploy/github-actions/settings/rules/28981088) ruleset. The import pushes the old release tags.                                                                                                                                                                                                                                                  | You're listed as a bypass.                                                                                                    |
+| 8   | **Import:** claim the import lock in the team Slack channel, and run `scripts/import-package.sh <package>`. It brings the old repository's history into `imported/<package>`, with its `vX.Y.Z` tags renamed `<package>-vX.Y.Z`, and opens the import pull request.                                                                                                                                                                              | Import pull request open, and the script's tree-hash, commit-count and `--follow` checks pass.                                |
+| 9   | **Import:** remove yourself as a bypass in the ruleset. If the import is abandoned, delete its `<package>-v*` tags first, which also needs the bypass.                                                                                                                                                                                                                                                                                           | You're no longer a bypass.                                                                                                    |
+| 10  | **Merge the import** with `scripts/merge-import.sh <package>`, then release the lock. The repository only allows squash merging, which would collapse the history, so the script allows merge commits, merges with one, and always disallows them again. It needs admin, and refuses to merge unless the pull request is approved and green.                                                                                                     | Merge commit on `main`. Merge commits disallowed again. `git blame` on an imported file shows the original authors.           |
+| 11  | **Lint and format** the imported code in its own pull request. In a follow-up, add its squash commit to `.git-blame-ignore-revs` at the root, creating the file for the first import.                                                                                                                                                                                                                                                            | Pull request merged.                                                                                                          |
+| 12  | **Convert:** on a new branch, run `scripts/convert-package.sh <package>`. It moves `imported/<package>` to `packages/<package>`, replaces the old tooling with the shared config, registers the package with Release Please and builds `dist/`. It commits but never pushes. Do what `packages/<package>/TODO.md` lists, delete it, and open a pull request with a `feat:` title, which drives the package's first release from here as a minor. | `All checks passed` is green with every existing test level. Runtime dependency versions are unchanged. `TODO.md` is deleted. |
+| 13  | **Release:** merge the package's release pull request. See [Releasing](#releasing).                                                                                                                                                                                                                                                                                                                                                              | `<package>-vX.Y.0` released, and `distribute-release.yml` succeeded.                                                          |
+| 14  | **Verify** the distribution. See [Checking a distribution](#checking-a-distribution).                                                                                                                                                                                                                                                                                                                                                            | Every check passes.                                                                                                           |
+| 15  | **Close out** the old repository: create a label named after the package, transfer the noted issues here with that label, close the remaining pull requests with a pointer here, disable issues, and delete its Actions secrets and variables.                                                                                                                                                                                                   | No open issues or pull requests, issues disabled, no Actions secrets or variables.                                            |
+| 16  | **Close out:** if you aren't in one of the team admin groups, give up the admin access from step 1.                                                                                                                                                                                                                                                                                                                                              | Access removed.                                                                                                               |
+| 17  | **Test gaps:** raise or update the Linear ticket for the package's missing test levels.                                                                                                                                                                                                                                                                                                                                                          | Ticket exists, or none is needed.                                                                                             |
+
+Imports run one at a time. `merge-import.sh` changes the repository's merge settings for everyone, and every import touches the root lockfile. Hold the import lock from step 8 until step 10 is done.
+
+If a script stops, read its message: each one checks before it changes anything, and says what to fix. `convert-package.sh` stops on any file it doesn't recognise, which means this repository differs from the ones its rules came from. Decide what the file is, and add a rule to the script in its own pull request.
