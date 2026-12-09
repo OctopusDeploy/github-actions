@@ -167,7 +167,7 @@ GitHub doesn't give secrets to a pull request from a fork, so it can't start an 
   Only the Actions whose files under `packages/<package>/` changed are released. A pull request that changes a package's `dist/` needs a title that releases, such as `fix:`, because the change ships with the next release anyway. `Validate PR title` fails it otherwise. A major means every consumer has to change `@vN`, so only use one for a breaking change.
 
 - Write the title for the changelog: what changed for someone using the Action.
-- A code owner reviews every pull request.
+- Someone on the Octopus team reviews every pull request.
 
 ## License
 
