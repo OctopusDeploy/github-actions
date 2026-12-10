@@ -1,0 +1,4 @@
+# The bundles in dist/ are built by npm run build and committed for consumers.
+# GitHub collapses them in pull requests and leaves them out of the language
+# stats, and git diff shows them as binary.
+packages/*/dist/** -diff linguist-generated=true
