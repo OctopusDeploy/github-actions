@@ -1,0 +1,5 @@
+# Commits git blame skips, such as reformatting. GitHub reads this file
+# automatically. Locally: git config blame.ignoreRevsFile .git-blame-ignore-revs
+
+# chore: lint and format imported/await-task-action (#36)
+b56c631171f0e788a0c83e6fb0ff7149fcd72efe
