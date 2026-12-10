@@ -1,0 +1,22 @@
+{
+  "name": "await-task-action",
+  "version": "4.1.0",
+  "license": "Apache-2.0",
+  "type": "commonjs",
+  "octopusTest": {
+    "server": true
+  },
+  "scripts": {
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node24 --format=cjs --outfile=dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --exclude 'src/__tests__/integration/**'",
+    "setup-fixtures": "node src/__tests__/fixtures.mts setup",
+    "test:integration": "vitest run src/__tests__/integration",
+    "teardown-fixtures": "node src/__tests__/fixtures.mts teardown"
+  },
+  "dependencies": {
+    "@actions/core": "1.11.1",
+    "@octopusdeploy/api-client": "3.11.6",
+    "tmp": "0.2.7"
+  }
+}
