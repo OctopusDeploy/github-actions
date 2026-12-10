@@ -205,16 +205,40 @@ on_exit() {
 
 # Tries to create a ref, which the lock must reject. Dies if it doesn't.
 expect_rejected() {
-  local ref="$1" sha="$2" kind="$3"
+  local ref="$1" sha="$2" kind="$3" error
   if api --method POST "repos/$repo/git/refs" -f "ref=$ref" -f "sha=$sha" --silent >/dev/null; then
     created_refs+=("$ref")
     die "Creating $ref in $repo worked. The $kind ruleset doesn't block you. The ref is deleted on exit."
   fi
-  case "$(last_error)" in
-    *"(HTTP 422)"*[Rr]ule* | *[Rr]ule*"(HTTP 422)"*) ok "Creating a $kind is rejected: ${ref#refs/*/}" ;;
+  error=$(last_error)
+  case "$error" in
+    *"(HTTP 422)"*[Rr]ule* | *[Rr]ule*"(HTTP 422)"*) ;;
+    # The REST API usually doesn't name the rule: it only says the update
+    # failed. So check the cause another way before counting it.
+    *"Reference update failed (HTTP 422)"*) blocked_by_lock "$ref" "$kind" "$error" ;;
     *) die "Couldn't tell whether the $kind ruleset blocks you. Creating $ref failed with:
-$(printf '%s\n' "$(last_error)" | indent)" ;;
+$(printf '%s\n' "$error" | indent)" ;;
   esac
+  ok "Creating a $kind is rejected: ${ref#refs/*/}"
+}
+
+# Dies unless a bare "Reference update failed" for ref came from the lock. The
+# ref must still not exist, and for a branch, GitHub must apply this script's
+# creation rule to its name. GitHub has no such endpoint for tags, so a tag
+# relies on the tag ruleset read back above, which covers every tag.
+blocked_by_lock() {
+  local ref="$1" kind="$2" error="$3" status=0 rules
+  api "repos/$repo/git/${ref/refs/ref}" --silent >/dev/null || status=$?
+  [ "$status" -eq 2 ] || die "Couldn't tell whether the $kind ruleset blocks you. Creating $ref failed with:
+$(printf '%s\n' "$error" | indent)
+and $([ "$status" -eq 0 ] && echo "$ref exists anyway" || echo "checking whether $ref exists failed too")."
+  [ "$kind" = branch ] || return 0
+  rules=$(api "repos/$repo/rules/branches/${ref#refs/heads/}?per_page=100" --paginate --jq '.[] | "\(.type) \(.ruleset_id)"') \
+    || die "Can't read the rules on ${ref#refs/heads/}.
+$(last_error)"
+  grep -qx "creation $branch_id" <<<"$rules" || die "Creating $ref failed with:
+$(printf '%s\n' "$error" | indent)
+but GitHub doesn't apply \"$BRANCH_RULESET\"'s creation rule to ${ref#refs/heads/}, so the lock may not be what stopped it."
 }
 
 # ------------------------------------------------------------------ main ----
