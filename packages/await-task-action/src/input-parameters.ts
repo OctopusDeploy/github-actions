@@ -27,7 +27,7 @@ export interface InputParameters {
 }
 
 export function getInputParameters(): InputParameters {
-  let variablesMap: Map<string, string> | undefined = undefined;
+  let variablesMap: Map<string, string> | undefined;
   const variables = getMultilineInput('variables').map((p) => p.trim()) || undefined;
   if (variables) {
     variablesMap = new Map();

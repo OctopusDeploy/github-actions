@@ -23,8 +23,15 @@ runs:
         PACKAGE: ${{ inputs.package }}
       run: |
         case "$PACKAGE" in
+          await-task-action) ;;
           *)
             echo "::error::$PACKAGE has no smoke test. Add packages/$PACKAGE/workflow-test/action.yml and run npm run smoke-tests:generate."
             exit 1
             ;;
         esac
+
+    - name: Run the smoke test for await-task-action
+      if: inputs.package == 'await-task-action'
+      uses: ./packages/await-task-action/smoke-test
+      with:
+        fixtures: ${{ inputs.fixtures }}

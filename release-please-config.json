@@ -9,7 +9,7 @@
   "packages": {
     "packages/await-task-action": {
       "component": "await-task-action",
-      "extra-files": ["README.md"]
+      "extra-files": ["README.md", "smoke-test/action.yml"]
     }
   }
 }

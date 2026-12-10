@@ -62056,7 +62056,7 @@ var EnvironmentVariables = {
   Space: "OCTOPUS_SPACE"
 };
 function getInputParameters() {
-  let variablesMap = void 0;
+  let variablesMap;
   const variables = (0, import_core.getMultilineInput)("variables").map((p) => p.trim()) || void 0;
   if (variables) {
     variablesMap = /* @__PURE__ */ new Map();
