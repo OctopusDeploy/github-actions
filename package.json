@@ -13,13 +13,13 @@
   "scripts": {
     "all": "npm run format:check && npm run typecheck && npm run lint:check && npm run test && npm run build",
     "all:fix": "npm run format:fix && npm run lint:fix",
-    "build": "node scripts/run-workspaces.mjs build",
-    "typecheck": "tsc --noEmit && node scripts/run-workspaces.mjs typecheck",
+    "build": "npm run build --workspaces --if-present",
+    "typecheck": "tsc --noEmit && npm run typecheck --workspaces --if-present",
     "lint:check": "eslint .",
     "lint:fix": "eslint . --fix",
     "format:check": "prettier --check .",
     "format:fix": "prettier --write .",
-    "test": "node --test \"scripts/**/*.test.mjs\" && node scripts/run-workspaces.mjs test",
+    "test": "node --test \"scripts/**/*.test.mjs\" && npm run test --workspaces --if-present",
     "smoke-tests:generate": "node scripts/generate-smoke-tests.mjs",
     "smoke-tests:check": "node scripts/generate-smoke-tests.mjs --check"
   },
