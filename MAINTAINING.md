@@ -214,7 +214,9 @@ npx eslint --no-ignore -c eslint.config.mjs --fix imported/<package>/src importe
 npx prettier --write --ignore-path /tmp/prettierignore-import --ignore-path .gitignore --config .prettierrc imported/<package>
 ```
 
-Leave out `imported/<package>/__tests__` where tests live under `src/`. ESLint gets only the source folders, because `--no-ignore` also lifts the config's `dist/` ignore. Prettier gets a copy of `.prettierignore`, not `--ignore-path=`, which would also reformat the old `dist/`, `CHANGELOG.md` and `package-lock.json`. ESLint goes first, because its fixes can change formatting. Fix by hand what `--fix` can't.
+Leave out `imported/<package>/__tests__` where tests live under `src/`. ESLint gets only the source folders, because `--no-ignore` also lifts the config's `dist/` ignore. Prettier gets a copy of `.prettierignore`, not `--ignore-path=`, which would also reformat the old `dist/`, `CHANGELOG.md` and `package-lock.json`. ESLint goes first, because its fixes can change formatting.
+
+Commit only what the tools write, so the commit is safe to add to `.git-blame-ignore-revs`. ESLint still writes its fixes when errors remain and exits non-zero; leave those errors as they are, and list them in the pull request. `imported/` isn't linted in CI, so they wait for the conversion, where `lint:check` fails until they're fixed. Fixed here, they'd be hidden from `git blame` with the formatting.
 
 If the format is left to the conversion, `convert-package.sh` reformats the whole package itself, and the reformat lands in the `feat:` commit, where `.git-blame-ignore-revs` can't skip it.
 
