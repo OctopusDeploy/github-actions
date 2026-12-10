@@ -38,8 +38,6 @@ steps:
 Example of waiting for a deployment to be completed:
 
 ```yml
-
-
 env:
 
 steps:
