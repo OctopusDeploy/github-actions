@@ -971,7 +971,7 @@ function todo(name, notesFile, todoFile, buildLog) {
         `\`${file}\` imports \`${dependency}\`, which the old \`package.json\` didn't declare: it was installed only because another dependency needs it. Add it to \`dependencies\`, at the version the old \`dist/\` bundled, or ESLint fails.`,
     ),
     ...notes.rootWins.map((entry) => `${entry}. Check the package works with the root's version.`),
-    'Remove what Knip found that step 4 left behind, if anything.',
+    'Remove what Knip found that step 2 left behind, if anything.',
   ]);
 
   section('Finish', [
