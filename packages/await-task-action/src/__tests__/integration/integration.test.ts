@@ -1,4 +1,4 @@
-import { waitForTask } from '../../src/api-wrapper';
+import { waitForTask } from '../../api-wrapper';
 // we use the Octopus API client to setup and teardown integration test data, it doesn't form part of create-release-action at this point
 import {
   Client,
@@ -25,7 +25,7 @@ import {
 import { randomBytes } from 'crypto';
 import { setOutput } from '@actions/core';
 import { CaptureOutput } from '../test-helpers';
-import { InputParameters } from '../../src/input-parameters';
+import { InputParameters } from '../../input-parameters';
 
 // NOTE: These tests assume Octopus is running and connectable.
 // In the build pipeline they are run as part of a build.yml file which populates
@@ -84,7 +84,7 @@ async function deployReleaseForTest(client: Client, releaseNumber: string): Prom
 }
 
 describe('integration tests', () => {
-  jest.setTimeout(100000);
+  vi.setConfig({ testTimeout: 100000 });
 
   const standardInputParameters: InputParameters = {
     server: apiClientConfig.instanceURL,

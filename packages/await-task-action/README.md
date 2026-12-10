@@ -1,6 +1,6 @@
 # await-task-action
 
-<img alt= "" src="https://github.com/OctopusDeploy/deploy-release-untenanted-action/raw/main/assets/github-actions-octopus.png" />
+<img alt= "" src="https://github.com/OctopusDeploy/github-actions/raw/main/assets/github-actions-octopus.png" />
 
 This is a GitHub Action to wait/watch an execution in [Octopus Deploy](https://octopus.com/).
 
@@ -26,7 +26,7 @@ steps:
   # ...
   - name: Await task in Octopus Deploy 🐙
     id: await_task_in_octopus_deploy
-    uses: OctopusDeploy/await-task-action@v4
+    uses: OctopusDeploy/await-task-action@v4 # x-release-please-major
     env:
       OCTOPUS_API_KEY: ${{ secrets.API_KEY  }}
       OCTOPUS_URL: ${{ secrets.SERVER }}
@@ -61,7 +61,7 @@ steps:
 
   - name: Await task in Octopus Deploy 🐙
     id: await_task_in_octopus_deploy
-    uses: OctopusDeploy/await-task-action@v4
+    uses: OctopusDeploy/await-task-action@v4 # x-release-please-major
     env:
       OCTOPUS_API_KEY: ${{ secrets.API_KEY  }}
       OCTOPUS_URL: ${{ secrets.SERVER }}
