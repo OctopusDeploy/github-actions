@@ -1,4 +1,4 @@
-import { waitForTask } from '../../src/api-wrapper'
+import { waitForTask } from '../../src/api-wrapper';
 // we use the Octopus API client to setup and teardown integration test data, it doesn't form part of create-release-action at this point
 import {
   Client,
@@ -20,12 +20,12 @@ import {
   RunConditionForAction,
   SpaceRepository,
   StartTrigger,
-  TaskState
-} from '@octopusdeploy/api-client'
-import { randomBytes } from 'crypto'
-import { setOutput } from '@actions/core'
-import { CaptureOutput } from '../test-helpers'
-import { InputParameters } from '../../src/input-parameters'
+  TaskState,
+} from '@octopusdeploy/api-client';
+import { randomBytes } from 'crypto';
+import { setOutput } from '@actions/core';
+import { CaptureOutput } from '../test-helpers';
+import { InputParameters } from '../../src/input-parameters';
 
 // NOTE: These tests assume Octopus is running and connectable.
 // In the build pipeline they are run as part of a build.yml file which populates
@@ -41,50 +41,50 @@ import { InputParameters } from '../../src/input-parameters'
 const apiClientConfig: ClientConfiguration = {
   userAgentApp: 'Test',
   apiKey: process.env.OCTOPUS_TEST_API_KEY || 'API-XXXXXXXXXXXXXXXXXXXXXXXXXXXXXX',
-  instanceURL: process.env.OCTOPUS_TEST_URL || 'http://localhost:8050'
-}
+  instanceURL: process.env.OCTOPUS_TEST_URL || 'http://localhost:8050',
+};
 
-const runId = randomBytes(16).toString('hex')
-const localProjectName = `project${runId}`
-const spaceName = process.env.OCTOPUS_TEST_SPACE || 'Default'
-let localServerTaskId = ''
+const runId = randomBytes(16).toString('hex');
+const localProjectName = `project${runId}`;
+const spaceName = process.env.OCTOPUS_TEST_SPACE || 'Default';
+let localServerTaskId = '';
 
 async function createReleaseForTest(client: Client): Promise<string> {
-  client.info('Creating a release in Octopus Deploy...')
+  client.info('Creating a release in Octopus Deploy...');
 
   const command: CreateReleaseCommandV1 = {
     spaceName,
-    ProjectName: localProjectName
-  }
+    ProjectName: localProjectName,
+  };
 
-  const releaseRepository = new ReleaseRepository(client, command.spaceName)
-  const allocatedReleaseNumber = await releaseRepository.create(command)
+  const releaseRepository = new ReleaseRepository(client, command.spaceName);
+  const allocatedReleaseNumber = await releaseRepository.create(command);
 
-  client.info(`Release ${allocatedReleaseNumber.ReleaseVersion} created successfully!`)
+  client.info(`Release ${allocatedReleaseNumber.ReleaseVersion} created successfully!`);
 
-  return allocatedReleaseNumber.ReleaseVersion
+  return allocatedReleaseNumber.ReleaseVersion;
 }
 
 async function deployReleaseForTest(client: Client, releaseNumber: string): Promise<string> {
-  client.info('Deploying release in Octopus Deploy...')
+  client.info('Deploying release in Octopus Deploy...');
 
   const command: CreateDeploymentUntenantedCommandV1 = {
     spaceName,
     ProjectName: localProjectName,
     ReleaseVersion: releaseNumber,
-    EnvironmentNames: ['Dev']
-  }
+    EnvironmentNames: ['Dev'],
+  };
 
-  const releaseRepository = new DeploymentRepository(client, command.spaceName)
-  const serverTasks = await releaseRepository.create(command)
+  const releaseRepository = new DeploymentRepository(client, command.spaceName);
+  const serverTasks = await releaseRepository.create(command);
 
-  client.info(`Deployment for ${releaseNumber} created successfully!`)
+  client.info(`Deployment for ${releaseNumber} created successfully!`);
 
-  return serverTasks.DeploymentServerTasks[0].ServerTaskId
+  return serverTasks.DeploymentServerTasks[0].ServerTaskId;
 }
 
 describe('integration tests', () => {
-  jest.setTimeout(100000)
+  jest.setTimeout(100000);
 
   const standardInputParameters: InputParameters = {
     server: apiClientConfig.instanceURL,
@@ -94,33 +94,33 @@ describe('integration tests', () => {
     pollingInterval: 10,
     timeout: 600,
     hideProgress: false,
-    cancelOnTimeout: false
-  }
+    cancelOnTimeout: false,
+  };
 
-  let apiClient: Client
-  let project: Project
+  let apiClient: Client;
+  let project: Project;
 
   beforeAll(async () => {
-    apiClient = await Client.create(apiClientConfig)
+    apiClient = await Client.create(apiClientConfig);
 
     // pre-reqs: We need a project, which needs to have a deployment process
 
     const projectGroup = (await new ProjectGroupRepository(apiClient, standardInputParameters.space).list({ take: 1 }))
-      .Items[0]
-    if (!projectGroup) throw new Error("Can't find first projectGroup")
+      .Items[0];
+    if (!projectGroup) throw new Error("Can't find first projectGroup");
 
-    let devEnv: DeploymentEnvironment
-    const envRepository = new EnvironmentRepository(apiClient, spaceName)
-    const envs = await envRepository.list({ partialName: 'Dev' })
-    if (envs.Items.filter(e => e.Name === 'Dev').length === 1) {
-      devEnv = envs.Items.filter(e => e.Name === 'Dev')[0]
+    let devEnv: DeploymentEnvironment;
+    const envRepository = new EnvironmentRepository(apiClient, spaceName);
+    const envs = await envRepository.list({ partialName: 'Dev' });
+    if (envs.Items.filter((e) => e.Name === 'Dev').length === 1) {
+      devEnv = envs.Items.filter((e) => e.Name === 'Dev')[0];
     } else {
-      devEnv = await envRepository.create({ Name: 'Dev' })
+      devEnv = await envRepository.create({ Name: 'Dev' });
     }
 
-    const lifecycleRepository = new LifecycleRepository(apiClient, standardInputParameters.space)
-    const lifecycle = (await lifecycleRepository.list({ take: 1 })).Items[0]
-    if (!lifecycle) throw new Error("Can't find first lifecycle")
+    const lifecycleRepository = new LifecycleRepository(apiClient, standardInputParameters.space);
+    const lifecycle = (await lifecycleRepository.list({ take: 1 })).Items[0];
+    if (!lifecycle) throw new Error("Can't find first lifecycle");
     if (lifecycle.Phases.length === 0) {
       lifecycle.Phases.push({
         Id: 'test',
@@ -128,20 +128,20 @@ describe('integration tests', () => {
         OptionalDeploymentTargets: [devEnv.Id],
         AutomaticDeploymentTargets: [],
         MinimumEnvironmentsBeforePromotion: 1,
-        IsOptionalPhase: false
-      })
-      await lifecycleRepository.modify(lifecycle)
+        IsOptionalPhase: false,
+      });
+      await lifecycleRepository.modify(lifecycle);
     }
 
-    const projectRepository = new ProjectRepository(apiClient, standardInputParameters.space)
+    const projectRepository = new ProjectRepository(apiClient, standardInputParameters.space);
     project = await projectRepository.create({
       Name: localProjectName,
       LifecycleId: lifecycle.Id,
-      ProjectGroupId: projectGroup.Id
-    })
+      ProjectGroupId: projectGroup.Id,
+    });
 
-    const deploymentProcessRepository = new DeploymentProcessRepository(apiClient, standardInputParameters.space)
-    const deploymentProcess = await deploymentProcessRepository.get(project)
+    const deploymentProcessRepository = new DeploymentProcessRepository(apiClient, standardInputParameters.space);
+    const deploymentProcess = await deploymentProcessRepository.get(project);
     deploymentProcess.Steps = [
       {
         Condition: RunCondition.Success,
@@ -162,7 +162,7 @@ describe('integration tests', () => {
             WorkerPoolId: null,
             Container: {
               Image: null,
-              FeedId: null
+              FeedId: null,
             },
             WorkerPoolVariable: '',
             Environments: [],
@@ -175,65 +175,65 @@ describe('integration tests', () => {
               'Octopus.Action.RunOnServer': 'true',
               'Octopus.Action.Script.ScriptSource': 'Inline',
               'Octopus.Action.Script.Syntax': 'PowerShell',
-              'Octopus.Action.Script.ScriptBody': "Write-Host 'hello'"
-            }
-          }
-        ]
-      }
-    ]
+              'Octopus.Action.Script.ScriptBody': "Write-Host 'hello'",
+            },
+          },
+        ],
+      },
+    ];
 
-    await deploymentProcessRepository.update(project, deploymentProcess)
-  })
+    await deploymentProcessRepository.update(project, deploymentProcess);
+  });
 
   afterAll(() => {
     if (process.env.GITHUB_ACTIONS) {
       // Sneaky: if we are running inside github actions, we *do not* cleanup the octopus server project data.
       // rather, we leave it lying around and setOutput the random project name so the GHA self-test can use it
-      setOutput('gha_selftest_server_task_id', localServerTaskId)
+      setOutput('gha_selftest_server_task_id', localServerTaskId);
     }
-  })
+  });
 
   test('can wait for a deployment', async () => {
-    const output = new CaptureOutput()
+    const output = new CaptureOutput();
 
     const logger: Logger = {
-      debug: message => output.debug(message),
-      info: message => output.info(message),
-      warn: message => output.warn(message),
+      debug: (message) => output.debug(message),
+      info: (message) => output.info(message),
+      warn: (message) => output.warn(message),
       error: (message, err) => {
         if (err !== undefined) {
-          output.error(err.message)
+          output.error(err.message);
         } else {
-          output.error(message)
+          output.error(message);
         }
-      }
-    }
+      },
+    };
 
     const config: ClientConfiguration = {
       userAgentApp: 'Test',
       instanceURL: apiClientConfig.instanceURL,
       apiKey: apiClientConfig.apiKey,
-      logging: logger
-    }
+      logging: logger,
+    };
 
-    const client = await Client.create(config)
+    const client = await Client.create(config);
 
-    const releaseNumber = await createReleaseForTest(client)
-    let serverTaskId = await deployReleaseForTest(client, releaseNumber)
-    standardInputParameters.serverTaskId = serverTaskId
-    const result = await waitForTask(client, standardInputParameters)
+    const releaseNumber = await createReleaseForTest(client);
+    let serverTaskId = await deployReleaseForTest(client, releaseNumber);
+    standardInputParameters.serverTaskId = serverTaskId;
+    const result = await waitForTask(client, standardInputParameters);
 
-    const spaceRepository = new SpaceRepository(client)
-    const space = (await spaceRepository.list({ partialName: spaceName })).Items[0]
+    const spaceRepository = new SpaceRepository(client);
+    const space = (await spaceRepository.list({ partialName: spaceName })).Items[0];
 
     // The first release in the project, so it should always have 0.0.1
-    expect(result).toBe(TaskState.Success)
+    expect(result).toBe(TaskState.Success);
     expect(output.getAllMessages()).toContain(
-      `[INFO] 🐙 waiting for task ${standardInputParameters.server}/app#/${space.Id}/tasks/${standardInputParameters.serverTaskId} in Octopus Deploy...`
-    )
+      `[INFO] 🐙 waiting for task ${standardInputParameters.server}/app#/${space.Id}/tasks/${standardInputParameters.serverTaskId} in Octopus Deploy...`,
+    );
 
     // re-queue another deployment to the same environment, which the self test is going to wait for via localServerTaskId
-    serverTaskId = await deployReleaseForTest(client, releaseNumber)
-    localServerTaskId = serverTaskId
-  })
-})
+    serverTaskId = await deployReleaseForTest(client, releaseNumber);
+    localServerTaskId = serverTaskId;
+  });
+});

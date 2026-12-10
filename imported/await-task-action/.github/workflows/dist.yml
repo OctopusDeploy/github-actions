@@ -2,7 +2,7 @@ on:
   push:
     branches:
       - release-please--**
-name: "Build & Push Dist"
+name: 'Build & Push Dist'
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -31,7 +31,7 @@ jobs:
             | sed 's/[", ]//g' \
             | awk -F. '{ print $1 }')
           sed -i "s/\(uses: OctopusDeploy\/await-task-action@\).*/\1v${MAJOR_VERSION}/g" README.md
-          
+
       - name: commit
         run: |-
           git config --global user.name "team-github-bot"

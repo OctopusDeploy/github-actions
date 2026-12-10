@@ -1,6 +1,6 @@
-import { setGracefulCleanup } from 'tmp'
+import { setGracefulCleanup } from 'tmp';
 
-setGracefulCleanup()
+setGracefulCleanup();
 
 process.env = Object.assign(process.env, {
   GITHUB_ACTION: '1',
@@ -9,5 +9,5 @@ process.env = Object.assign(process.env, {
   INPUT_SPACE: 'Default',
   INPUT_SERVER_TASK_ID: 'ServerTasks-123',
   INPUT_HIDE_PROGRESS: 'false',
-  INPUT_CANCEL_ON_TIMEOUT: 'false'
-})
+  INPUT_CANCEL_ON_TIMEOUT: 'false',
+});
