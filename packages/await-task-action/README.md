@@ -1,6 +1,9 @@
 # await-task-action
 
-<img alt= "" src="https://github.com/OctopusDeploy/deploy-release-untenanted-action/raw/main/assets/github-actions-octopus.png" />
+> [!NOTE]
+> The source, issues and pull requests for this Action live in [`OctopusDeploy/github-actions`](https://github.com/OctopusDeploy/github-actions), under [`packages/await-task-action`](https://github.com/OctopusDeploy/github-actions/tree/main/packages/await-task-action).
+
+<img alt= "" src="https://github.com/OctopusDeploy/github-actions/raw/main/assets/github-actions-octopus.png" />
 
 This is a GitHub Action to wait/watch an execution in [Octopus Deploy](https://octopus.com/).
 
@@ -26,7 +29,7 @@ steps:
   # ...
   - name: Await task in Octopus Deploy 🐙
     id: await_task_in_octopus_deploy
-    uses: OctopusDeploy/await-task-action@v4
+    uses: OctopusDeploy/await-task-action@v4 # x-release-please-major
     env:
       OCTOPUS_API_KEY: ${{ secrets.API_KEY  }}
       OCTOPUS_URL: ${{ secrets.SERVER }}
@@ -61,7 +64,7 @@ steps:
 
   - name: Await task in Octopus Deploy 🐙
     id: await_task_in_octopus_deploy
-    uses: OctopusDeploy/await-task-action@v4
+    uses: OctopusDeploy/await-task-action@v4 # x-release-please-major
     env:
       OCTOPUS_API_KEY: ${{ secrets.API_KEY  }}
       OCTOPUS_URL: ${{ secrets.SERVER }}
@@ -98,4 +101,4 @@ steps:
 
 ## 🤝 Contributions
 
-Contributions are welcome! :heart: Please read our [Contributing Guide](.github/CONTRIBUTING.md) for information about how to get involved in this project.
+Contributions are welcome! :heart: Please read our [Contributing Guide](https://github.com/OctopusDeploy/github-actions/blob/main/CONTRIBUTING.md) for information about how to get involved in this project.

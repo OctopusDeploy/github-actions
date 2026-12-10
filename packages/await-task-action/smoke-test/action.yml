@@ -1,0 +1,55 @@
+# Generated from workflow-test/action.yml by scripts/generate-smoke-tests.mjs. Don't edit it:
+# change the workflow test and run npm run smoke-tests:generate. Release Please
+# updates the major in the release PR.
+name: Workflow test
+description: Runs await-task-action against the fixtures, as the old repository's two self-tests did
+inputs:
+  fixtures:
+    description: The fixtures from setup-fixtures, as JSON
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Wait for the fixtures' deployment
+      id: wait
+      uses: OctopusDeploy/await-task-action@v4 # x-release-please-major
+      env:
+        OCTOPUS_URL: ${{ env.OCTOPUS_TEST_URL }}
+        OCTOPUS_API_KEY: ${{ env.OCTOPUS_TEST_API_KEY }}
+        OCTOPUS_SPACE: ${{ fromJSON(inputs.fixtures).space }}
+      with:
+        server_task_id: ${{ fromJSON(inputs.fixtures).workflow_task_id }}
+
+    - name: Check the deployment succeeded
+      shell: bash
+      env:
+        TASK_STATE: ${{ steps.wait.outputs.task_state }}
+      run: |
+        if [ "$TASK_STATE" != Success ]; then
+          echo "::error::await-task-action gave task_state '$TASK_STATE', not Success."
+          exit 1
+        fi
+        echo "Deployment succeeded: $TASK_STATE"
+
+    - name: Wait for a task that doesn't exist
+      id: missing
+      continue-on-error: true
+      uses: OctopusDeploy/await-task-action@v4 # x-release-please-major
+      env:
+        OCTOPUS_URL: ${{ env.OCTOPUS_TEST_URL }}
+        OCTOPUS_API_KEY: ${{ env.OCTOPUS_TEST_API_KEY }}
+        OCTOPUS_SPACE: ${{ fromJSON(inputs.fixtures).space }}
+      with:
+        server_task_id: ServerTasks-99999
+
+    - name: Check it failed without a task state
+      shell: bash
+      env:
+        OUTCOME: ${{ steps.missing.outcome }}
+        TASK_STATE: ${{ steps.missing.outputs.task_state }}
+      run: |
+        if [ "$OUTCOME" != failure ] || [ -n "$TASK_STATE" ]; then
+          echo "::error::Waiting for ServerTasks-99999 should fail with no task_state. Outcome '$OUTCOME', task_state '$TASK_STATE'."
+          exit 1
+        fi
+        echo "Failed as expected."

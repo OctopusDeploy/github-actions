@@ -1,4 +1,4 @@
-import { getInputParameters } from '../../src/input-parameters';
+import { getInputParameters } from '../../input-parameters';
 
 test('get input parameters', () => {
   const inputParameters = getInputParameters();

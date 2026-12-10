@@ -6,5 +6,10 @@
   "include-component-in-tag": true,
   "include-v-in-tag": true,
   "tag-separator": "-",
-  "packages": {}
+  "packages": {
+    "packages/await-task-action": {
+      "component": "await-task-action",
+      "extra-files": ["README.md", "smoke-test/action.yml"]
+    }
+  }
 }
