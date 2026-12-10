@@ -31,7 +31,7 @@ describe('affectedPackages', () => {
   });
 
   it('affects every Action when a file outside packages/ changed', () => {
-    for (const file of ['package-lock.json', '.github/workflows/test.yml', 'scripts/run-workspaces.mjs']) {
+    for (const file of ['package-lock.json', '.github/workflows/test.yml', 'scripts/generate-smoke-tests.mjs']) {
       assert.deepEqual(affectedPackages(packages, [file]), everyAction, file);
     }
   });
