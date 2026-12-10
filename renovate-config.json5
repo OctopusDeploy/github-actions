@@ -38,5 +38,11 @@
       matchUpdateTypes: ['major'],
       enabled: false,
     },
+    {
+      // Raw imports stay as the old repository left them until they're converted into packages/, usually the same
+      // day. Renovate picks them up again there.
+      matchFileNames: ['imported/**'],
+      enabled: false,
+    },
   ],
 }
