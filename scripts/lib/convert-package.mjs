@@ -974,6 +974,10 @@ function todo(name, notesFile, todoFile, buildLog) {
     'Remove what Knip found that step 2 left behind, if anything.',
   ]);
 
+  section('Lint', [
+    `Fix the ESLint errors the step 10 pull request left in the imported code, which its description lists. \`npm run lint:check\` fails until they're fixed. Fix them here, by hand: the step 10 commit is hidden from \`git blame\`, so it holds only tool output.`,
+  ]);
+
   section('Finish', [
     '`npm run all` passes.',
     'Give the PR a `feat:` title, which drives the minor release.',
