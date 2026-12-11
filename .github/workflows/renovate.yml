@@ -11,23 +11,33 @@ on:
         description: Run Renovate without creating branches or PRs
         type: boolean
         default: false
+  # main requires branches to be up to date, so each merge leaves the other Renovate pull requests behind, and GitHub's
+  # auto-merge waits for someone to update them. Running again when a Renovate pull request merges rebases the rest
+  # (rebaseWhen in renovate-config.json5), so the next one auto-merges and the 03:00 run's updates land one after
+  # another. Other merges don't start a run: those pull requests wait for the next scheduled run.
+  pull_request:
+    types: [closed]
 
 permissions:
   contents: read
 
-# Two Renovate runs at once would push the same renovate/ branches. A run started during another waits for it.
-concurrency:
-  group: ${{ github.workflow }}
-  cancel-in-progress: false
-
 jobs:
   renovate:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.merged && startsWith(github.event.pull_request.head.ref, 'renovate/'))
+    # Two Renovate runs at once would push the same renovate/ branches. A run started during another waits for it.
+    # This is on the job, not the workflow, so a run for another pull request skips before it joins the group and
+    # can't replace a waiting Renovate run.
+    concurrency:
+      group: ${{ github.workflow }}
+      cancel-in-progress: false
     uses: OctopusDeploy/team-bmbb-renovate-config/.github/workflows/renovate.yml@main
     permissions:
       contents: read
     with:
       configuration-file: renovate-config.json5
-      # Scheduled runs have no inputs, so this is false for them.
+      # Only manual runs have inputs, so this is false for the others.
       dry-run: ${{ inputs.dry-run == true }}
     secrets:
       RENOVATE_GITHUB_TOKEN: ${{ secrets.RENOVATE_GITHUB_TOKEN }}
