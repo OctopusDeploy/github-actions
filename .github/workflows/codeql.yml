@@ -37,7 +37,7 @@ jobs:
           - javascript-typescript
     steps:
       - name: Check out code
-        uses: actions/checkout@v6.1.0
+        uses: actions/checkout@v7.0.1
 
       - name: Initialize CodeQL
         uses: github/codeql-action/init@v4.39.6
