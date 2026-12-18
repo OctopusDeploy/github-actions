@@ -105,7 +105,7 @@ jobs:
       OCTOPUS_TEST_API_KEY: ${{ secrets.OD_IMAGE_ADMIN_API_KEY }}
     services:
       mssql:
-        image: mcr.microsoft.com/mssql/server:2022-latest
+        image: mcr.microsoft.com/mssql/server:2022-latest@sha256:aa8b3d8c1fcfbc2613c30c9f47df4cdb83cca7d1af3793809be23d9268dc8aff
         env:
           ACCEPT_EULA: Y
           MSSQL_PID: Developer
