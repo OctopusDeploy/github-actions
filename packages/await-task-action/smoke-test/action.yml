@@ -12,7 +12,7 @@ runs:
   steps:
     - name: Wait for the fixtures' deployment
       id: wait
-      uses: OctopusDeploy/await-task-action@v4 # x-release-please-major
+      uses: OctopusDeploy/await-task-action@v4.1.0 # x-release-please-major
       env:
         OCTOPUS_URL: ${{ env.OCTOPUS_TEST_URL }}
         OCTOPUS_API_KEY: ${{ env.OCTOPUS_TEST_API_KEY }}
@@ -34,7 +34,7 @@ runs:
     - name: Wait for a task that doesn't exist
       id: missing
       continue-on-error: true
-      uses: OctopusDeploy/await-task-action@v4 # x-release-please-major
+      uses: OctopusDeploy/await-task-action@v4.1.0 # x-release-please-major
       env:
         OCTOPUS_URL: ${{ env.OCTOPUS_TEST_URL }}
         OCTOPUS_API_KEY: ${{ env.OCTOPUS_TEST_API_KEY }}
