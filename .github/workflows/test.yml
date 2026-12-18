@@ -31,10 +31,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out code
-        uses: actions/checkout@v6.1.0
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -84,13 +84,13 @@ jobs:
       server: ${{ steps.affected.outputs.server }}
     steps:
       - name: Check out code
-        uses: actions/checkout@v6.1.0
+        uses: actions/checkout@v7.0.1
         with:
           # The merge base can be anywhere in the history.
           fetch-depth: 0
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
 
@@ -122,10 +122,10 @@ jobs:
       PACKAGE: ${{ matrix.package }}
     steps:
       - name: Check out code
-        uses: actions/checkout@v6.1.0
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
@@ -193,10 +193,10 @@ jobs:
           - 8080:8080
     steps:
       - name: Check out code
-        uses: actions/checkout@v6.1.0
+        uses: actions/checkout@v7.0.1
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
           cache: npm
