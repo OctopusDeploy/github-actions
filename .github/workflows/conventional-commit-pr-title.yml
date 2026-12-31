@@ -34,12 +34,12 @@ jobs:
       # make a release, so the change is released and in the changelog. This
       # reruns on every push, so it also sees dist/ that Renovate rebuilds.
       - name: Check out code
-        uses: actions/checkout@v6.1.0
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6.5.0
+        uses: actions/setup-node@v7.2.0
         with:
           node-version-file: .nvmrc
 
