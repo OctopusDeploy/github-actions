@@ -15,7 +15,7 @@
     "teardown-fixtures": "node src/__tests__/fixtures.mts teardown"
   },
   "dependencies": {
-    "@actions/core": "1.11.1",
+    "@actions/core": "3.0.1",
     "@octopusdeploy/api-client": "3.11.6",
     "tmp": "0.2.7"
   }
